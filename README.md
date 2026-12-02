@@ -1,4 +1,4 @@
-# CLIF-Cohort
+# CLIF Cohort and Analysis through FED-CCW
 
 Cohort construction and observational analyses of early glucocorticoid initiation in adults with pneumonia and respiratory failure using multisite CLIF data.
 
