@@ -8,7 +8,7 @@
 # Inclusion criteria:
 #   1. valid completed hospital block; age >=18 and <120 years
 #   2. admission_type_category == "ed" for the first component encounter
-#   3. ICD-10-CM J12.*, J13-J17.*, or J18.* present on admission
+#   3. ICD-10-CM J12.*, J13-J17.*, or J18.* present on admission #Also Add Specific Codes for Other Strep Pneumonia, Legionella Pneumonia, and COVID diagnoses
 #   4. time zero at initiation of IMV or NIPPV, or initiation of HFNO with
 #      S/F <315 with SpO2 <=97% while FiO2 >0.50
 #   5. no DNR/DNI-equivalent code status at time zero
@@ -222,7 +222,8 @@ pair_to_nearest_fio2 <- function(measurements, fio2_records, value_name) {
   paired <- x[
     i,
     on = .(hospital_block_id, join_dttm = measurement_dttm),
-    roll = "nearest",
+    #Only Allow Carried Forward FiO2 (Could Reasonably Carry First FiO2 Backward, but this is probably safest). The "nearest" allowed for future FiO2 to be pared with Spo2
+    roll = TRUE, 
     .(
       hospital_block_id = i.hospital_block_id,
       measurement_dttm = i.measurement_dttm,
@@ -784,7 +785,8 @@ death_timing[, death_before_time_zero := as.integer(
   !is.na(death_dttm) & death_dttm < respiratory_failure_start
 )]
 
-# Last code status documented during the prior seven days, through time zero.
+# Last code status documented through time zero. Code Statuses are often documented once and then carried forward. 
+    #Can Impute Missing as 'Full Code', which is hospital policy
 code_status <- read_filtered_clif(
   paths[["code_status"]], "patient_id", unique(episode_windows$patient_id),
   c("patient_id", "start_dttm", "code_status_category")
@@ -798,7 +800,6 @@ status_candidates <- merge(
   by = "patient_id", all = FALSE, allow.cartesian = TRUE, sort = FALSE
 )
 status_candidates <- status_candidates[
-  start_dttm >= respiratory_failure_start - 7 * 24 * 60 * 60 &
     start_dttm <= respiratory_failure_start
 ]
 setorder(status_candidates, hospital_block_id, start_dttm)
@@ -832,6 +833,7 @@ lactate_summary <- lactate_candidates[, .SD[1L], by = hospital_block_id]
 # Most recent pre-baseline weight permits conversion of non-weight-normalized
 # catecholamine rates. Unsupported or missing units are retained as an explicit
 # indeterminate-dose diagnostic rather than treated as evidence of shock.
+# Can Use First Non-Missing Weight if there is Weight Prior Respiratory Failure
 weight_candidates <- merge(
   vitals[normalize_category(vital_category) == "weight_kg", .(
     hospital_block_id, weight_dttm = recorded_dttm,
@@ -1232,8 +1234,8 @@ icd_definition <- data.table(
     "J69 aspiration;J95.851 ventilator-associated pneumonia"
   ),
   note = paste(
-    "U07.1 and organism/sepsis codes do not qualify without a qualifying",
-    "pneumonia diagnosis; J12.82 is included through J12.*;",
+    "U07.1 should be inlcuded included",
+    "J12.82 is included through J12.*;",
     "J17.* included per Chad review of Smithee et al. (PMID: 32782916)"
   )
 )
