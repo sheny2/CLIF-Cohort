@@ -27,7 +27,10 @@
 #   S06 exclude steroid exposure in the 48 h before time zero,
 #   S07 events in the initiation interval assumed to precede treatment,
 #   S08 prior-only covariates (future adjacent fills removed),
-#   S09 + time-varying vasopressor indicator, S10 S01+S06+S07+S08(+S09).
+#   S09 + time-varying vasopressor indicator, S10 S01+S06+S07+S08(+S09),
+#   S11 exclude U07.1 without a J12-J18 pneumonia code, S12 S11 + S06,
+#   S13-S15 IMV / NIPPV / HFNO at time zero, S16 pneumonia principal diagnosis.
+# A10 cross-tabulates COVID coding type, early initiation and any steroid use.
 #
 # Outputs: RUN_ROOT/aggregate/harm_diagnostics/ (CSV, PNG, report) and
 # RUN_ROOT/sensitive/harm_diagnostics/ (patient-level flags; keep on server).
@@ -133,7 +136,7 @@ unit_cols <- intersect(c(
   "event_type", "delta", "S", "A_tau", "T_event", "T_censor", "treatment_dttm",
   "treatment_hours", "age_at_admission", "respiratory_support_category",
   "ordinary_alive_discharge", "early_alive_discharge_untreated", "discharge_category",
-  "pneumonia_codes"), names(cohort))
+  "pneumonia_codes", "pneumonia_primary"), names(cohort))
 u <- unique(cohort[, ..unit_cols], by = "hospital_block_id")
 if (!setequal(u$hospital_block_id, unique(long$hospital_block_id))) {
   stop("Cohort and longitudinal analysis files contain different hospital blocks.", call. = FALSE)
@@ -149,18 +152,26 @@ note("Units: ", nrow(u), "; early initiators: ", sum(u$early), "; sites: ", uniq
 normalize_code <- function(x) toupper(gsub("[^A-Za-z0-9]", "", as.character(x)))
 covid_ids <- character()
 covid_sources <- character()
+pneumonia_code_ids <- character()
+dx_j1282_ids <- character()
 diagnosis_path <- file.path(cohort_dir, "adult_pneumonia_diagnoses.parquet")
 if (file.exists(diagnosis_path)) {
   dx <- as.data.table(read_parquet(diagnosis_path))
   code_col <- intersect(c("diagnosis_code_clean", "diagnosis_code"), names(dx))[1L]
   if (!is.na(code_col) && "hospital_block_id" %in% names(dx)) {
+    poa_col <- intersect(c("poa_present_binary", "poa_present"), names(dx))[1L]
     dx <- dx[, .(hospital_block_id = as.character(hospital_block_id),
-                 code = normalize_code(get(code_col)))]
+                 code = normalize_code(get(code_col)),
+                 poa = if (!is.na(poa_col)) tolower(trimws(as.character(get(poa_col)))) else NA_character_)]
     dx <- merge(dx, u[, .(hospital_block_id, index_dttm)], by = "hospital_block_id")
     covid_ids <- unique(dx[code %in% c("U071", "J1282") |
                              (code == "B9729" & format(index_dttm, "%Y") == "2020"),
                            hospital_block_id])
     covid_sources <- c(covid_sources, "adult_pneumonia_diagnoses.parquet")
+    dx_j1282_ids <- unique(dx[code == "J1282", hospital_block_id])
+    pneumonia_code_ids <- unique(dx[grepl("^J1[2-8]", code) &
+                                      (is.na(poa) | poa %in% c("1", "true", "t", "yes", "y")),
+                                    hospital_block_id])
   }
 }
 if ("pneumonia_codes" %in% names(u)) {
@@ -171,6 +182,18 @@ if ("pneumonia_codes" %in% names(u)) {
   covid_sources <- c(covid_sources, "cohort pneumonia_codes")
 }
 u[, covid := as.integer(hospital_block_id %in% covid_ids)]
+if ("pneumonia_codes" %in% names(u)) {
+  pneumonia_code_ids <- union(pneumonia_code_ids,
+                              u$hospital_block_id[grepl("J1[2-8]", normalize_code(u$pneumonia_codes))])
+}
+u[, has_j12_j18_code := as.integer(hospital_block_id %in% pneumonia_code_ids)]
+pc_norm <- if ("pneumonia_codes" %in% names(u)) normalize_code(u$pneumonia_codes) else rep("", nrow(u))
+u[, covid_type := fcase(covid == 0L, "Non-COVID",
+                        grepl("J1282", pc_norm) | hospital_block_id %in% dx_j1282_ids,
+                        "U07.1 + J12.82 (COVID pneumonia)",
+                        has_j12_j18_code == 1L, "U07.1 + other J12-J18 code",
+                        default = "U07.1 without a J12-J18 pneumonia code")]
+note("COVID blocks without a J12-J18 pneumonia code: ", sum(u$covid_type == "U07.1 without a J12-J18 pneumonia code"))
 u[, pandemic_era := as.integer(index_dttm >= as.POSIXct("2020-03-01", tz = "UTC"))]
 note("COVID-19 flag source: ", if (length(covid_sources)) paste(covid_sources, collapse = " + ") else
   "NONE FOUND (all set to 0)", "; COVID blocks: ", sum(u$covid))
@@ -192,6 +215,7 @@ setnafill(u, "const", 0L, cols = c("prior_qualifying_48h", "prior_qualifying_any
 
 eligibility_path <- file.path(treat_dir, "steroid_administrations_with_treatment_eligibility.parquet")
 u[, prior_any_systemic_48h := NA_integer_]
+u[, any_systemic_steroid_in_block := NA_integer_]
 if (file.exists(eligibility_path)) {
   el <- as.data.table(read_parquet(eligibility_path))
   needed <- c("hospital_block_id", "admin_dttm", "mar_action_clean", "med_route_clean", "med_group_clean")
@@ -203,6 +227,7 @@ if (file.exists(eligibility_path)) {
     el[, hours := as.numeric(difftime(admin_dttm, index_dttm, units = "hours"))]
     ids <- unique(el[is.finite(hours) & hours < 0 & hours >= -48, hospital_block_id])
     u[, prior_any_systemic_48h := as.integer(hospital_block_id %in% ids)]
+    u[, any_systemic_steroid_in_block := as.integer(hospital_block_id %in% el$hospital_block_id)]
   }
 }
 u[, prior_steroid_48h := as.integer(prior_qualifying_48h == 1L |
@@ -310,7 +335,8 @@ if (vaso_available) {
 write_parquet(as.data.frame(u[, intersect(c(
   "hospital_block_id", "site", "group", "early", "covid", "pandemic_era", "prior_qualifying_48h",
   "prior_qualifying_any", "prior_any_systemic_48h", "prior_steroid_48h", "first_drug",
-  "first_dose_mg", "hours_dose_to_event", "vaso_at_time_zero", "vaso_any_grace",
+  "first_dose_mg", "hours_dose_to_event", "covid_type", "has_j12_j18_code", "pneumonia_primary",
+  "any_systemic_steroid_in_block", "vaso_at_time_zero", "vaso_any_grace",
   "vaso_new_after_time_zero", "vaso_at_initiation"), names(u)), with = FALSE]),
   file.path(sens_out, "harm_diagnostic_unit_flags.parquet"))
 
@@ -445,6 +471,21 @@ a4 <- rbindlist(Map(function(v, lab) strata(u, v, lab), names(strata_spec), stra
 setcolorder(a4, c("stratifier", "level"))
 for (v in c("patients", "early", "events", "events_early", "events_not_early")) set(a4, j = v, value = cnt(a4[[v]]))
 write_out(a4, "A4_crude_risk_by_covid_era_and_other_strata.csv")
+
+# ---- A10: COVID coding type ------------------------------------------------------
+
+a10 <- u[, .(patients = .N, early = sum(early), events = sum(delta),
+             events_early = sum(delta[early == 1L]), events_not_early = sum(delta[early == 0L]),
+             no_systemic_steroid_in_block = sum(any_systemic_steroid_in_block == 0L, na.rm = TRUE)),
+         by = covid_type]
+a10[, `:=`(percent_early = pct(early, patients),
+           percent_no_systemic_steroid = pct(no_systemic_steroid_in_block, patients),
+           crude_risk_early = pct(events_early, early),
+           crude_risk_not_early = pct(events_not_early, patients - early))]
+for (v in c("patients", "early", "events", "events_early", "events_not_early", "no_systemic_steroid_in_block")) {
+  set(a10, j = v, value = cnt(a10[[v]]))
+}
+write_out(a10, "A10_covid_coding_type.csv")
 
 # ---- A5: baseline characteristics at interval 1 ------------------------------
 
@@ -793,6 +834,32 @@ add("S10", "Combined: S01 + S06 + S07 + S08 (+ S09)", function() {
   add_unit_flag(x, "covid")
 }, baseline = c(baseline_07, "covid"), tv = combined_tv, change = "all available adjustments together")
 
+true_pneumonia_ids <- u[covid_type != "U07.1 without a J12-J18 pneumonia code", hospital_block_id]
+add("S11", "Exclude U07.1 without J12-J18 pneumonia code", function() with_units(long, true_pneumonia_ids),
+    change = "drops COVID-19 blocks with no coded pneumonia (likely incidental COVID-19)")
+add("S12", "S11 + exclude steroid in 48 h before time zero",
+    function() with_units(long, intersect(true_pneumonia_ids, prior_ids)),
+    change = "coded pneumonia and steroid-naive for 48 h before time zero")
+if ("respiratory_support_category" %in% names(u)) {
+  support_labels <- c(imv = "IMV", nippv = "NIPPV", high_flow_nc = "HFNO")
+  for (k in seq_along(support_labels)) {
+    lev <- names(support_labels)[k]
+    ids_k <- u[tolower(respiratory_support_category) == lev, hospital_block_id]
+    local({
+      ids_local <- ids_k
+      add(sprintf("S%02d", 12L + k), paste(support_labels[[k]], "at time zero only"),
+          function() with_units(long, ids_local),
+          baseline = setdiff(baseline_07, c("baseline_support_imv", "baseline_support_nippv")),
+          change = paste("keeps blocks whose qualifying support at time zero was", support_labels[[k]]))
+    })
+  }
+}
+if ("pneumonia_primary" %in% names(u) && any(u$pneumonia_primary == 1L, na.rm = TRUE)) {
+  primary_ids <- u[pneumonia_primary == 1L, hospital_block_id]
+  add("S16", "Pneumonia as principal diagnosis", function() with_units(long, primary_ids),
+      change = "keeps blocks with a qualifying pneumonia code flagged as principal/primary")
+}
+
 results <- list()
 for (sc in scenarios) {
   message("Running ", sc$key, ": ", sc$label)
@@ -925,6 +992,9 @@ report <- c(
          "; crude RD (percentage points) ",
          paste(sprintf("%s = %s", ifelse(covid_rows$level == "1", "COVID", "non-COVID"),
                        fmt(covid_rows$crude_rd_percentage_points)), collapse = ", "), "."),
+  paste0("- COVID coding: ", paste(sprintf("%s n=%s (early %s%%, no steroid in block %s%%)", a10$covid_type,
+                                           a10$patients, fmt(a10$percent_early), fmt(a10$percent_no_systemic_steroid)),
+                                   collapse = "; "), "."),
   "- Largest time-zero differences (early minus not early, SMD):",
   paste0("  - ", head(a5[!is.na(smd_early_minus_not_early),
                           sprintf("%s: %s (%s)", variable, fmt(smd_early_minus_not_early, 2), direction)], 8)),
@@ -939,6 +1009,9 @@ report <- c(
   "- S08 changes materially: values measured after treatment are leaking into the initiation model.",
   "- S09 moves toward zero (and hydrocortisone dominates A3 with vasopressors at initiation): shock developing after time zero is an unmeasured time-varying confounder.",
   "- 'By grace end' vs 'after grace' split: harm that accrues mostly after the grace period is a between-group difference in later risk, not an artefact of the grace-period handling.",
+  "- S11/S12 move toward zero: patients without coded pneumonia (incidental COVID-19, other causes of respiratory failure) were driving the contrast; fix eligibility in 01.",
+  "- S13-S15 differ: the signal is concentrated in one support stratum (look for unmeasured severity there, e.g., oxygenation on IMV).",
+  "- S16 moves toward zero: secondary-position pneumonia codes admit respiratory failure from other causes.",
   "- If nothing moves the estimate, the remaining candidates are unmeasured severity (e.g., lactate, vasopressor dose) and the contrast itself (early vs delayed).",
   "",
   "## Notes",
