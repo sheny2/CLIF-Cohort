@@ -58,10 +58,14 @@ apply_protocol_eligibility <- function(episodes,xw,hosp,dx,data_dir,weights,outp
  d[,anchor:=classify_pneumonia_icd(diagnosis_code,diagnosis_code_format)$is_qualifying_pneumonia_code==1L]
  inc_unspec<-Sys.getenv("INCLUDE_J969","0")=="1"
  d[,allowed_principal:=grepl("^A4[01]|^J96[02]|^J80$",code) | (inc_unspec & grepl("^J969",code))]
- f<-d[,.(has_principal=any(primary==1L),
- diagnosis_ok=any(primary==1L & anchor & poa==1L) | (any(primary==1L & allowed_principal) & any(primary==0L & anchor & poa==1L)),
- covid=any(code %in% c("U071","J1282")),b9729=any(code=="B9729"),chronic_steroid=any(code=="Z7952")),by=hospitalization_id]
+ f<-d[,.(has_principal=any(primary==1L,na.rm=TRUE),
+ diagnosis_ok=any(primary==1L & anchor & poa==1L,na.rm=TRUE) | (any(primary==1L & allowed_principal,na.rm=TRUE) & any(primary==0L & anchor & poa==1L,na.rm=TRUE)),
+ covid=any(code %in% c("U071","J1282")),b9729=any(code=="B9729",na.rm=TRUE),chronic_steroid=any(code=="Z7952",na.rm=TRUE)),by=hospitalization_id]
  e<-merge(e,f,by="hospitalization_id",all.x=TRUE)
+ e[,diagnosis_records_missing:=!hospitalization_id %in% f$hospitalization_id]
+ for(flag in c("has_principal","diagnosis_ok","covid","b9729","chronic_steroid")) {
+  data.table::set(e,which(e$diagnosis_records_missing),flag,FALSE)
+ }
  e[format(respiratory_failure_start,"%Y")=="2020" & b9729==TRUE,covid:=TRUE]
  # Include prior encounters for the same patients when inspecting the 48-hour exposure window.
  hx<-merge(h[,.(hospitalization_id,patient_id)],e[,.(patient_id,hospital_block_id,respiratory_failure_start)],by="patient_id",allow.cartesian=TRUE)
@@ -85,11 +89,16 @@ apply_protocol_eligibility <- function(episodes,xw,hosp,dx,data_dir,weights,outp
  protocol_steroid_free=!prior_steroid & !chronic_steroid)]
  e[,protocol_eligible:=protocol_diagnosis & protocol_noncovid & protocol_no_pressor & protocol_steroid_free &
   (Sys.getenv("FULL_LOOKBACK_ONLY","0")!="1" | steroid_lookback_observed_h>=48)]
- if(anyNA(e$protocol_eligible))stop("Indeterminate protocol eligibility")
+ if(anyNA(e$protocol_eligible)) {
+  arrow::write_parquet(e[is.na(protocol_eligible)],file.path(output_dir,"protocol_indeterminate_audit.parquet"))
+  flags<-c("protocol_diagnosis","protocol_noncovid","protocol_no_pressor","protocol_steroid_free","steroid_lookback_observed_h")
+  details<-paste(flags,vapply(flags,function(v)sum(is.na(e[[v]])),integer(1)),sep="=",collapse=", ")
+  stop("Indeterminate protocol eligibility: missing counts ",details,"; see protocol_indeterminate_audit.parquet")
+ }
  arrow::write_parquet(e,file.path(output_dir,"protocol_eligibility_audit.parquet"))
  aggregate <- Sys.getenv("SUMMARY_EDA_DIR",output_dir)
  dir.create(aggregate,recursive=TRUE,showWarnings=FALSE)
- data.table::fwrite(e[,.(blocks=.N),by=.(has_principal,diagnosis_ok,covid,prior_steroid,chronic_steroid,vaso_any)],file.path(aggregate,"protocol_eligibility_counts.csv"))
+ data.table::fwrite(e[,.(blocks=.N),by=.(diagnosis_records_missing,has_principal,diagnosis_ok,covid,prior_steroid,chronic_steroid,vaso_any)],file.path(aggregate,"protocol_eligibility_counts.csv"))
  data.table::fwrite(merge(e[,.(hospitalization_id)],d[primary==1L,.(hospitalization_id,code)],by="hospitalization_id",allow.cartesian=TRUE)[,.(encounters=data.table::uniqueN(hospitalization_id)),by=code],file.path(aggregate,"protocol_principal_codes.csv"))
  data.table::fwrite(e[,.(blocks=.N,median_observed_h=median(steroid_lookback_observed_h),min_observed_h=min(steroid_lookback_observed_h),max_observed_h=max(steroid_lookback_observed_h)),by=steroid_history],file.path(aggregate,"steroid_lookback_summary.csv"))
  e[,.(hospital_block_id,protocol_eligible,protocol_diagnosis,protocol_noncovid,protocol_no_pressor,protocol_steroid_free,has_principal,steroid_lookback_observed_h,steroid_history)]

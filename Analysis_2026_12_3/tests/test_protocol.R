@@ -30,7 +30,7 @@ protocol_read<-function(data_dir,table,ids,columns=NULL) {
  switch(table,
  clif_medication_admin_continuous=data.table(hospitalization_id='H',admin_dttm=t0-3600,med_category='phenylephrine',med_dose=1,med_dose_unit='mcg/kg/min',mar_action_category='going'),
  clif_medication_admin_intermittent=data.table(hospitalization_id='G',admin_dttm=t0-3600,med_category='prednisone',med_route_category='im',mar_action_category='given'),
- clif_adt=data.table(hospitalization_id=id,in_dttm=h$admission_dttm))
+ clif_adt=data.table(hospitalization_id=h$hospitalization_id,in_dttm=h$admission_dttm))
 }
 Sys.setenv(INCLUDE_J969=0,FULL_LOOKBACK_ONLY=0)
 o<-apply_protocol_eligibility(e,xw,h,dx,'unused',data.table(hospital_block_id=id,weight_kg=80),w)
@@ -41,3 +41,13 @@ stopifnot('D'%in%o[protocol_eligible==TRUE,hospital_block_id])
 Sys.setenv(FULL_LOOKBACK_ONLY=1);o<-apply_protocol_eligibility(e,xw,h,dx,'unused',data.table(hospital_block_id=id,weight_kg=80),w)
 stopifnot(identical(o[protocol_eligible==TRUE,hospital_block_id],'K'))
 cat('PASS: same-encounter diagnosis, COVID, any pressor, prior/chronic steroids, and eligibility sensitivities.\n')
+Sys.setenv(INCLUDE_J969=0,FULL_LOOKBACK_ONLY=0)
+# A block may qualify initially on another encounter, while its time-zero encounter has no diagnoses.
+e<-rbind(e,data.table(hospital_block_id='M',respiratory_failure_start=t0))
+xw<-rbind(xw,data.table(hospital_block_id='M',hospitalization_id='M'))
+h<-rbind(h,data.table(hospitalization_id='M',patient_id='M',admission_dttm=t0-3600,discharge_dttm=t0+86400,hospital_block_id='M'))
+# Missing unrelated codes must not make COVID/chronic-steroid absence indeterminate.
+dx<-rbind(dx,data.table(hospitalization_id='K',diagnosis_code=NA_character_,diagnosis_code_format='ICD10CM',diagnosis_primary=0L,poa_present=NA_integer_))
+o<-apply_protocol_eligibility(e,xw,h,dx,'unused',data.table(hospital_block_id=c(id,'M'),weight_kg=80),w)
+stopifnot(!anyNA(o$protocol_eligible),!o[hospital_block_id=='M',protocol_eligible],o[hospital_block_id=='K',protocol_eligible])
+cat('PASS: no time-zero encounter diagnoses and missing unrelated diagnosis codes.\n')
