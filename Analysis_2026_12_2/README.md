@@ -1,0 +1,49 @@
+# CLIF pneumonia analysis
+
+Standalone scripts 01–08: cohort construction, steroid ascertainment, EDA,
+five-method analysis, and site-local CCW with meta-analysis.
+
+Run `bash RUN_PIPELINE_COMMANDS.txt` on the server after checking its paths.
+Defaults: six-hour analysis intervals, 24-hour grace, 28-day follow-up.
+Source: `/projects/emulate_icu/rclif_2_1`. Results are written to a fresh
+`results/run_*/` folder with `aggregate/`, `sensitive/`, and `logs/`.
+06 is sourced automatically. Required packages: arrow, data.table, dplyr,
+ggplot2, survival, metafor. No NCO scripts are included.
+
+01 requires ED admission, age 18–119, qualifying POA codes, respiratory support,
+and no limited-code-status or qualifying shock exclusion. Hospital encounters
+with gaps ≤6 hours are merged; one eligible episode per patient is selected.
+The additional standalone POA codes are A37*, A48.1, B25.0, B44.0, U07.1,
+B97.29, B95.3, and A40.3. Influenza/aspiration/VAP exclusions remain.
+
+HFNO qualification uses SpO2 ≤97% near initiation (±4 hours), paired with
+FiO2 documented at or before SpO2 within four hours. FiO2 must be from HFNO.
+Downstream S/F covariates retain the prior-only, same-device rules.
+Weight selection uses the last valid weight before time zero within the block,
+otherwise its first valid subsequent weight. Code status uses the latest
+available status before time zero, including prior admissions; missing status
+is treated as full code and flagged.
+
+Latest pressor records are selected before interpreting activity: stop/hold
+or dose zero is inactive; positive dose with a recognized action is active;
+other cases are flagged indeterminate. Norepinephrine/epinephrine >0.25
+mcg/kg/min on IMV, any active catecholamine on NIPPV/HFNO, and any active
+vasopressin are exclusionary. Lactate ≥4 excludes only IMV patients with a
+confirmed catecholamine dose >0 and <0.25. Exactly 0.25 is outside both strict
+threshold branches; this boundary follows the supplied wording and merits
+clinical confirmation. Catecholamine dose uses the maximum across drugs,
+not their sum. Missing/unconvertible doses remain flagged.
+
+Treatment requires a qualifying drug/dose/route and MAR action `given`.
+The endpoint is in-hospital death or hospice discharge by day 28 in the selected
+block. Other alive discharge is a resolved non-event; untreated alive discharge
+by grace end remains compatible with both CCW clones, with weights frozen at
+discharge. Other measurement gaps retain adjacent-value filling and missingness
+indicators; this can use future values. CPAP is a covariate category but does
+not independently qualify eligibility. Baseline steroid-naive status is not
+required by this pipeline.
+
+Main outputs: `aggregate/analysis/five_method_results.csv`, balance/weight/ESS
+diagnostics, and `aggregate/local_ccw_meta/six_method_results.csv` with forests.
+Patient-level files stay under `sensitive/`. Existing older results are not
+recomputed by installing these scripts. Rebuild from 01 with the refreshed data.
