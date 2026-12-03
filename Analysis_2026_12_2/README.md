@@ -65,3 +65,26 @@ with combined `subgroup_five_method_results.csv` and
 to additionally run 08 within each subgroup. Small site-by-support samples
 can cause separation, extreme weights or nonconvergence; inspect diagnostics
 before interpreting estimates. A completed run is not a validity check.
+
+## Respiratory-support trajectories by observed treatment
+
+Step 05 automatically generates these plots in `support_by_treatment/` within
+its EDA output directory, using the prepared cohort and six-hour support table.
+No additional command or model fit is needed. Keep
+`support_treatment_plot_helpers.R` alongside step 05 when copying scripts.
+
+To generate the plots from an already completed step 07 run without repeating
+step 05, run `Rscript 10_plot_support_by_treatment.R /path/to/completed/run` on
+the server. It reads only the saved cohort, long table, and design in
+`sensitive/analysis/`; it does not refit models or reread source CLIF tables.
+Early treatment uses the same `S <= tau_intervals` definition as 07. The
+comparison group allows initiation after grace. These are descriptive,
+unweighted groups of original patients, not CCW clone arms.
+
+Outputs go to `aggregate/support_by_treatment/` by default (argument 2 can
+override this): overall two-panel and site-by-treatment figures for 96 and
+672 hours, each as PNG/PDF, plus aggregate counts and fixed group denominators.
+States, colors, and observation times follow the original full-cohort plot.
+Each group's denominator stays fixed over follow-up; discharge, death, hospice,
+and administrative censoring remain explicit states. The by-site figure
+includes an All sites row. No patient identifiers are exported.

@@ -712,6 +712,7 @@ source(file.path(script_dir,"variable_rules.R"))
 source(file.path(script_dir,"sf_pairing_helpers.R"))
 source(file.path(script_dir,"analysis_eda_helpers.R"))
 source(file.path(script_dir,"analysis_preparation.R"))
+source(file.path(script_dir,"support_treatment_plot_helpers.R"))
 eda_sensitive <- if(length(args)>=7L && nzchar(args[7])) args[7] else
  file.path(dirname(dirname(output_dir)),"sensitive","eda_preparation")
 dir.create(eda_sensitive,recursive=TRUE,showWarnings=FALSE)
@@ -719,4 +720,7 @@ grace <- as.numeric(Sys.getenv("TREATMENT_GRACE_HOURS","24"))
 if(!is.finite(grace)||grace<6||grace>=672||grace%%6!=0)stop("Invalid grace hours")
 prepared <- prepare_analysis_inputs(data_dir,cohort_dir,treatment_dir,eda_sensitive,
  output_dir,grace,cutoff_text,0L)
+message("Plotting respiratory support by observed early-treatment group...")
+plot_support_by_treatment(prepared$cohort, prepared$long, prepared$design,
+ file.path(output_dir, "support_by_treatment"))
 writeLines("Complete",file.path(output_dir,"COMPLETE.txt"))

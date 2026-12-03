@@ -1,8 +1,4 @@
-#!/usr/bin/env Rscript
-# Descriptive, unweighted trajectories in observed treatment groups; no cloning.
-# Usage: Rscript 10_plot_support_by_treatment.R /path/to/completed/run [OUTPUT_DIR]
-suppressPackageStartupMessages({library(data.table); library(ggplot2)})
-
+# Descriptive support trajectories for original patients, grouped by observed initiation.
 plot_support_by_treatment <- function(cohort, long, design, out) {
   cohort <- copy(as.data.table(cohort))
   long <- as.data.table(long)
@@ -98,17 +94,3 @@ plot_support_by_treatment <- function(cohort, long, design, out) {
   invisible(complete)
 }
 
-if (sys.nframe() == 0L) {
-  a <- commandArgs(TRUE)
-  if (!length(a)) stop("Usage: Rscript 10_plot_support_by_treatment.R RUN_ROOT [OUTPUT_DIR]")
-  run <- normalizePath(a[1], mustWork = TRUE)
-  input <- file.path(run, "sensitive", "analysis")
-  files <- file.path(input, c("pneumonia_ccw_cohort.parquet", "pneumonia_ccw_long.parquet", "analysis_design.rds"))
-  if (!all(file.exists(files))) stop("Missing saved patient-level analysis inputs: ",
-    paste(files[!file.exists(files)], collapse = ", "))
-  out <- if (length(a) >= 2L) a[2] else file.path(run, "aggregate", "support_by_treatment")
-  plot_support_by_treatment(arrow::read_parquet(files[1]),
-    arrow::read_parquet(files[2], col_select = c("hospital_block_id", "m", "support_category")),
-    readRDS(files[3]), out)
-  message("Saved descriptive plots and aggregate tables to: ", out)
-}

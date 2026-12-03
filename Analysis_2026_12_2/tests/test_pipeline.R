@@ -112,6 +112,16 @@ stopifnot(!any(grepl("support_score|paco2|^ph_|sf_ratio_model|sf_ratio_missing",
  any(grepl("^sf_",spec$term)),all(is.na(long$sf_ratio[long$spo2>97])))
 states<-fread(file.path(eda,"respiratory_support_proportions_full_cohort.csv"))
 stopifnot(all(abs(states[,sum(proportion),by=.(site,hours)]$V1-1)<1e-10))
+# Step 05 trajectories must use the same observed treatment groups as 07.
+split_dir <- file.path(eda,"support_by_treatment")
+split <- fread(file.path(split_dir,"respiratory_support_by_treatment.csv"))
+stopifnot(!any(c("patient_id","hospital_block_id","hospitalization_id")%in%names(split)),
+ all(abs(split[,sum(proportion),by=.(site,treatment_group,hours)]$V1-1)<1e-10))
+split_n <- unique(split[site=="All sites",.(treatment_group,denominator)])
+stopifnot(split_n[treatment_group=="Early treated",denominator]==sum(primary$S<=4),
+ split_n[treatment_group=="Comparison",denominator]==sum(primary$S>4))
+for (window in c(96,672)) for (scope in c("overall","by_site"))
+ stopifnot(file.exists(file.path(split_dir,paste0("respiratory_support_by_treatment_",scope,"_",window,"h.png"))))
 diag<-readRDS(file.path(result,"sensitive","analysis","weight_diagnostics_patient_level.rds"))
 stopifnot(primary[patient_id=="p0007",early_alive_discharge_untreated],
   !primary[patient_id=="p0008",early_alive_discharge_untreated])
