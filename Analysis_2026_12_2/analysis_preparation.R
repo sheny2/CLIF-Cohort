@@ -61,6 +61,13 @@ to_interval <- function(hours) {
 
 message("Building baseline hospital-block cohort and 28-day in-hospital death/hospice outcome...")
 cohort <- as.data.table(read_parquet(cohort_path, as_data_frame = TRUE))
+support_subset <- Sys.getenv("SUPPORT_SUBGROUP", "all")
+if (!support_subset %in% c("all", "imv", "nippv", "high_flow_nc")) stop("Invalid SUPPORT_SUBGROUP")
+if (support_subset != "all") {
+ cohort <- cohort[respiratory_support_category == support_subset]
+ if (!nrow(cohort)) stop("Empty respiratory-support subgroup: ", support_subset)
+}
+
 assert_mapped_sites(cohort$source_site_id)
 required_cohort_columns <- c(
   "hospital_block_id", "patient_id", "admission_dttm", "discharge_dttm",
@@ -104,6 +111,7 @@ crosswalk[, `:=`(
   hospitalization_id = as.character(hospitalization_id)
 )]
 crosswalk <- unique(crosswalk)
+if (support_subset != "all") crosswalk <- crosswalk[hospital_block_id %in% cohort$hospital_block_id]
 if (!all(crosswalk$hospital_block_id %in% cohort$hospital_block_id)) {
   stop("Crosswalk contains blocks absent from the selected cohort.")
 }
@@ -986,6 +994,7 @@ design <- list(
   outcome = PRIMARY_OUTCOME,
   alive_discharge = "Other alive discharge is event-free, not censoring; subsequent post-discharge death excluded",
   step_hours = step_hours,
+  support_subgroup = support_subset,
   grace_hours = grace_hours,
   tau_intervals = tau,
   horizon_days = horizon_days,

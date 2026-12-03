@@ -47,3 +47,21 @@ Main outputs: `aggregate/analysis/five_method_results.csv`, balance/weight/ESS
 diagnostics, and `aggregate/local_ccw_meta/six_method_results.csv` with forests.
 Patient-level files stay under `sensitive/`. Existing older results are not
 recomputed by installing these scripts. Rebuild from 01 with the refreshed data.
+
+## Respiratory-support subgroups
+
+Run `bash RUN_SUPPORT_SUBGROUPS.sh` to use the latest completed overall
+`results/run_*` in this folder, or supply its path as argument 1. Argument 2
+optionally overrides `/projects/emulate_icu/rclif_2_1`. Use the same source-data
+version as the parent run.
+The runner reuses 01–04 outputs, reads the original grace period/cutoff, and
+refits all five methods for baseline IMV, NIPPV and HFNO separately. Current
+and lagged support remain time-varying confounders. Cohort selection, future
+adjacent filling, model terms and weight truncation retain December 2 rules.
+Default overall runs remain unchanged (`SUPPORT_SUBGROUP=all`).
+Results go inside a fresh `support_subgroups_*` folder under the source run,
+with combined `subgroup_five_method_results.csv` and
+`subgroup_diagnostic_summary.csv` files. Set `RUN_LOCAL_META=1`
+to additionally run 08 within each subgroup. Small site-by-support samples
+can cause separation, extreme weights or nonconvergence; inspect diagnostics
+before interpreting estimates. A completed run is not a validity check.
