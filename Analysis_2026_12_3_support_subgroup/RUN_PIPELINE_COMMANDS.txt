@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# December 2 cohort; combined five-drug treatment; three baseline support subgroups with enhanced adjustment.
+# December 2 cohort; combined five-drug treatment; three baseline support subgroups with December 2 confounders.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"

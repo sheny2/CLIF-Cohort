@@ -839,23 +839,13 @@ sofa_parts <- c(
 long[, sofa_components_observed := rowSums(is.finite(as.matrix(.SD))), .SDcols=sofa_parts]
 long[, nonresp_sofa_proxy := rowSums(.SD), .SDcols = sofa_parts]
 
-# POA-coded disease phenotype proxies; these are not timestamped diagnoses.
-phenotype <- diagnosis[, .(
- covid_poa=as.integer(any(format=="ICD10CM" & code=="U071")),
- copd_exacerbation_poa=as.integer(any(format=="ICD10CM" & grepl("^J441",code))),
- asthma_exacerbation_poa=as.integer(any(format=="ICD10CM" & grepl("^J45.*[12]$",code)))
-),by=hospital_block_id]
-long <- merge(long,phenotype,by="hospital_block_id",all.x=TRUE,sort=FALSE)
-for(v in c("covid_poa","copd_exacerbation_poa","asthma_exacerbation_poa"))long[is.na(get(v)),(v):=0L]
-severity <- add_severity_confounders(long,cohort,data_dir,map_to_selected_blocks,shareable_dir,grace_hours)
-long <- severity$long
 raw_tv <- c(
   "temperature", "wbc", "glucose", "albumin",
-  "nonresp_sofa_proxy", severity$variables
+  "nonresp_sofa_proxy"
 )
 
 plausible_limits <- lapply(setNames(raw_tv,raw_tv),function(v) {
- r <- measurement_rules()[variable==v]; if(nrow(r)) c(r$lower,r$upper) else c(-Inf,Inf)
+ r <- measurement_rules()[variable==v]; c(r$lower,r$upper)
 })
 # Estimate transformations/imputation from untreated decision rows during grace,
 # so post-discharge follow-up does not dominate those choices.
@@ -916,7 +906,7 @@ baseline_covariates <- c(
   "age_z", "female", "sex_missing", "baseline_support_imv",
   "baseline_support_nippv", "initial_location_icu", "initial_location_ed",
   "admission_year_z", "admission_season_sin", "admission_season_cos",
-  comorbidity_names, "covid_poa", "copd_exacerbation_poa", "asthma_exacerbation_poa"
+  comorbidity_names
 )
 baseline_covariates <- baseline_covariates[
   vapply(long[, ..baseline_covariates], function(x) uniqueN(x) > 1L, logical(1))
@@ -1002,6 +992,7 @@ stopifnot(
 design <- list(
   source = "Hopkins multisite EHR data in CLIF 2.1 format",
   analysis_version = "Analysis_2026_12_3_support_subgroup",
+  confounder_specification = "Analysis_2026_12_2",
   sf_definition = SF_DEFINITION,
   measurement_processing = "Chad bounds; nearest same-block fallback; no winsorization",
   analysis_unit = "one eligible hospitalization block per patient",

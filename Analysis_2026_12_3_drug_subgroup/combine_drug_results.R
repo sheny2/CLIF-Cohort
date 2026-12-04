@@ -8,12 +8,15 @@ status<-list();five<-six<-list()
 for(drug in drugs) {
  d<-file.path(p,'drug_subgroups',drug)
  st<-if(file.exists(file.path(d,'drug_status.csv')))fread(file.path(d,'drug_status.csv')) else data.table(target_drug=drug,status='failed before preflight')
- done<-file.exists(file.path(d,'aggregate','local_ccw_meta','COMPLETE.txt'))
+ design_path<-file.path(d,'sensitive','analysis','analysis_design.rds')
+ model_ok<-file.exists(design_path) && identical(readRDS(design_path)$confounder_specification,'Analysis_2026_12_2')
+ done<-model_ok && file.exists(file.path(d,'aggregate','local_ccw_meta','COMPLETE.txt'))
+ if(file.exists(design_path) && !model_ok)st[,status:='stale enhanced model; rerun with December 2 confounders']
  if(done)st[,status:='complete'] else if(st$status=='ready')st[,status:='failed; inspect logs']
  status[[drug]]<-st
  for(kind in c('five','six')) {
   f<-if(kind=='five')file.path(d,'aggregate','analysis','five_method_results.csv') else file.path(d,'aggregate','local_ccw_meta','six_method_results.csv')
-  valid <- if(kind=="five")file.exists(file.path(d,"aggregate","analysis","COMPLETE.txt")) else done
+  valid <- if(kind=="five")model_ok && file.exists(file.path(d,"aggregate","analysis","COMPLETE.txt")) else done
   if(valid && file.exists(f)) {
    x<-fread(f);x[,target_drug:=drug]
    if(kind=='five')five[[drug]]<-x else six[[drug]]<-x

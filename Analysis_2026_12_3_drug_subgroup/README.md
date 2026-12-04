@@ -1,10 +1,10 @@
-# Drug-specific glucocorticoid analyses with enhanced adjustment
+# Drug-specific glucocorticoid analyses with December 2 adjustment
 
 Based on Analysis_2026_12_2 steps 01--08. The cohort-construction script is
 identical to December 2: no pre-time-zero steroid washout. One eligible hospital
 block is selected per patient using the original seed and original eligibility,
 pneumonia, respiratory failure, code-status and shock rules. Confounder
-construction is retained from the enhanced version.
+construction is restored exactly to the December 2 specification.
 
 Run on the server:
 
@@ -77,34 +77,33 @@ fully preserved previous analysis. Use the parent's original data version,
 grace and cutoff settings. RUN_SUPPORT_SUBGROUPS.sh is optional for a completed
 individual drug run; it inherits that run's target drug.
 
-## Enhanced covariates and limitations
+## Confounders: restored December 2 specification
 
-Retains the original baseline/current/lagged confounders and enhanced candidates:
-POA COVID/COPD/asthma phenotype indicators; heart rate, respiratory rate, blood
-pressure, lactate, BUN, arterial pH/PaCO2/PaO2, creatinine, FiO2, PEEP, HFNO flow,
-device-observed respiratory rate, catecholamine activity/maximum recognized
-mcg/kg/min dose, vasopressin, time from admission to time zero, and six-hour
-FiO2/creatinine changes. New physiological measurements are strictly prior to
-each decision; original covariates retain inherited adjacent filling, including
-future fills. POA diagnosis codes can be recorded retrospectively. PEEP/HFNO flow
-are device-restricted at measurement but can carry forward up to six hours.
-Arterial gases are separate measurements, not a manufactured P/F ratio. Lab
-result times are preferred; collection times are the fallback. Pressor doses
-with unsupported units remain missing, not zero; latest stop/zero overrides
-previous activity. The maximum catecholamine dose is not a drug-equivalent sum.
+Baseline terms: age; female/missing sex; baseline IMV/NIPPV; initial ICU/ED
+location; admission year; seasonal sine/cosine; chronic lung disease,
+uncontrolled diabetes, immunosuppression, metastatic solid tumor, hematologic
+malignancy, heart failure and chronic kidney disease.
 
-Each new numeric feature requires >=10% observed untreated decision rows and
-variation in observed values. Selected terms receive median imputation,
-missingness indicators, and current/lagged model terms using inherited rules.
-Per-drug `additional_severity_covariate_coverage.csv`,
-`additional_severity_covariate_selection.csv`, and `ipcw_model_specification.csv`
-record coverage, omissions and exact terms. This is the full enhanced candidate
-set, not a guarantee every variable exists in each site's data. Missing optional
-fields are audited; no new frailty, home-oxygen, imaging, urine-output/RRT or
-symptom-duration features are fabricated.
+Current time-varying terms: temperature, WBC, glucose, albumin, nonrespiratory
+SOFA proxy, their missingness indicators, respiratory-support category and
+categorical S/F. Each time-varying term also has a one-six-hour-interval lag.
+The nonrespiratory SOFA proxy still includes platelets, bilirubin, MAP,
+creatinine and GCS. Original transformations, adjacent filling (including
+future fills), scaling, model forms and 1st/99th percentile truncation remain.
+Original constant/unavailable-term exclusions still apply within subgroups.
+The full overall specification generally has 59 nominal coefficients;
+subgroup/site rank and available terms can differ.
 
-The expanded unpenalized site-specific logistic models can be unstable with rare
-drugs. Check convergence, positivity, truncation sensitivity, ESS and balance.
-A converged fit and a completion marker are not validity checks. Landmark uses
-near-landmark covariates, which may be post-treatment, and requires particular
-caution. Confidence intervals treat fitted nuisance models and cutoffs as fixed.
+All enhanced-only severity features, their missingness/lag terms, POA COVID,
+COPD-exacerbation and asthma-exacerbation indicators have been removed. The
+original chronic-lung-disease adjustment remains. Standalone extra vital signs,
+gases, lactate, BUN, pressor terms, FiO2/PEEP/flow, illness timing and change
+features are no longer collected for the weighting model.
+
+Run a fresh pipeline to produce the simpler-model results. Existing enhanced
+results do not change when scripts are replaced. Prepared designs now record
+`confounder_specification = Analysis_2026_12_2`; 08 and subgroup runners reject
+older enhanced prepared runs. Regenerate 05/07 before 08 when reusing unchanged
+01--04 inputs. Do not mix old enhanced results with new combined summaries.
+Fewer covariates may improve stability but do not guarantee overlap or validity;
+review convergence, weights, ESS, balance and sensitivity to truncation.

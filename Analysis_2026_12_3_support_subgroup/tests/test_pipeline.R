@@ -160,8 +160,10 @@ for(component in diag96$site_components) {
  stopifnot(all(abs(component$raw_W0[,17]-component$raw_W0[,16])<1e-10))
 }
 stopifnot(late96>0)
-spec_enhanced <- fread(file.path(result,"aggregate","analysis","ipcw_model_specification.csv"))
-stopifnot(all(c("severity_resp_rate_model","severity_peep_set_model")%in%spec_enhanced$term))
+spec <- fread(file.path(result,"aggregate","analysis","ipcw_model_specification.csv"))
+stopifnot(!any(grepl("severity_|covid_poa|copd_exacerbation_poa|asthma_exacerbation_poa",spec$term)))
+design <- readRDS(file.path(result,"sensitive","analysis","analysis_design.rds"))
+stopifnot(identical(design$confounder_specification,"Analysis_2026_12_2"))
 # Step 08 must accept the new version and produce the sixth method.
 run("08_local_ccw_meta_analysis.R",result)
 stopifnot(nrow(fread(file.path(result,"aggregate","local_ccw_meta","six_method_results.csv")))==6L)
@@ -170,4 +172,4 @@ stopifnot(all(qual$med_category_clean%in%c("dexamethasone","hydrocortisone","pre
 # Verify respiratory subgroups partition the selected patient cohort exactly.
 stopifnot(all(c("imv","nippv","high_flow_nc")%in%c$respiratory_support_category),
  sum(table(c$respiratory_support_category))==nrow(c))
-cat("PASS: combined five-drug enhanced 01--08 pipeline, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")
+cat("PASS: combined five-drug December 2 adjustment 01--08 pipeline, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")

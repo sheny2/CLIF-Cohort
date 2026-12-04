@@ -711,7 +711,6 @@ cat("Summary results: ", normalizePath(output_dir), "\n", sep = "")
 source(file.path(script_dir,"variable_rules.R"))
 source(file.path(script_dir,"sf_pairing_helpers.R"))
 source(file.path(script_dir,"analysis_eda_helpers.R"))
-source(file.path(script_dir,"severity_confounder_helpers.R"))
 source(file.path(script_dir,"analysis_preparation.R"))
 source(file.path(script_dir,"support_treatment_plot_helpers.R"))
 eda_sensitive <- if(length(args)>=7L && nzchar(args[7])) args[7] else

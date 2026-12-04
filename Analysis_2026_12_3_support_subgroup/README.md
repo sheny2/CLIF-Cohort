@@ -1,9 +1,8 @@
-# Respiratory-support subgroup analysis with enhanced adjustment
+# Respiratory-support subgroup analysis with December 2 adjustment
 
 A standalone pipeline based on Analysis_2026_12_2 steps 01--08. The cohort
 construction script is identical to December 2, with no steroid washout.
-The enhanced confounder candidate set is retained. The separate drug-subgroup
-folder is unchanged.
+The original December 2 confounder specification is used.
 
 ## Run on the server
 
@@ -86,31 +85,33 @@ version, a drug-specific run, or a parent already restricted to one support type
 A failed subgroup stops the runner; combined tables are written after all three
 finish. Inspect logs before interpreting partial results.
 
-## Enhanced adjustment
+## Confounders: restored December 2 specification
 
-Retains original baseline/current/lagged terms and the enhanced candidates:
-POA COVID/COPD/asthma indicators; heart rate, respiratory rate, blood pressure,
-lactate, BUN, arterial pH/PaCO2/PaO2, creatinine, FiO2, PEEP, HFNO flow,
-device-observed respiratory rate, catecholamine activity/maximum recognized
-mcg/kg/min dose, vasopressin, time from admission to time zero, and six-hour
-FiO2/creatinine changes. The full candidate set is offered in every subgroup;
-constant or insufficiently observed terms are excluded, not manufactured.
+Baseline terms: age; female/missing sex; baseline IMV/NIPPV; initial ICU/ED
+location; admission year; seasonal sine/cosine; chronic lung disease,
+uncontrolled diabetes, immunosuppression, metastatic solid tumor, hematologic
+malignancy, heart failure and chronic kidney disease.
 
-New physiology uses strictly prior observations. Original covariates retain
-adjacent filling, including future fills. POA diagnoses can be recorded
-retrospectively. PEEP/HFNO flow are device-restricted at measurement but can
-carry for six hours. Lab result times are preferred, with collection-time
-fallback. No P/F ratio is manufactured. Urine output/RRT, frailty, home oxygen,
-imaging and symptom duration are not fabricated from unavailable sources.
+Current time-varying terms: temperature, WBC, glucose, albumin, nonrespiratory
+SOFA proxy, their missingness indicators, respiratory-support category and
+categorical S/F. Each time-varying term also has a one-six-hour-interval lag.
+The nonrespiratory SOFA proxy still includes platelets, bilirubin, MAP,
+creatinine and GCS. Original transformations, adjacent filling (including
+future fills), scaling, model forms and 1st/99th percentile truncation remain.
+Original constant/unavailable-term exclusions still apply within subgroups.
+The full overall specification generally has 59 nominal coefficients;
+subgroup/site rank and available terms can differ.
 
-New numeric candidates require >=10% observed eligible untreated decision rows
-and nonconstant observed values WITHIN the support subgroup. Missing values
-receive the inherited median imputation/indicator processing. Each subgroup's
-additional_severity_covariate_coverage.csv, additional_severity_covariate_selection.csv
-and ipcw_model_specification.csv document availability and exact model terms.
+All enhanced-only severity features, their missingness/lag terms, POA COVID,
+COPD-exacerbation and asthma-exacerbation indicators have been removed. The
+original chronic-lung-disease adjustment remains. Standalone extra vital signs,
+gases, lactate, BUN, pressor terms, FiO2/PEEP/flow, illness timing and change
+features are no longer collected for the weighting model.
 
-Expanded unpenalized site-specific models may overfit or fail in small subgroups.
-Review convergence, overlap, raw and clipped weights, ESS, balance, and truncation
-sensitivity. Completion is not a validity check. Landmark covariates may already
-be post-treatment. CIs condition on fitted nuisance models/truncation cutoffs.
-Comparing subgroup significance is not a formal test of treatment interaction.
+Run a fresh pipeline to produce the simpler-model results. Existing enhanced
+results do not change when scripts are replaced. Prepared designs now record
+`confounder_specification = Analysis_2026_12_2`; 08 and subgroup runners reject
+older enhanced prepared runs. Regenerate 05/07 before 08 when reusing unchanged
+01--04 inputs. Do not mix old enhanced results with new combined summaries.
+Fewer covariates may improve stability but do not guarantee overlap or validity;
+review convergence, weights, ESS, balance and sensitivity to truncation.

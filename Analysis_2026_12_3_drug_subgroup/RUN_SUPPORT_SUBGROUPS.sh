@@ -19,6 +19,7 @@ export SUMMARY_SMALL_CELL_THRESHOLD="${SUMMARY_SMALL_CELL_THRESHOLD:-1}"
 read -r TREATMENT_GRACE_HOURS CUTOFF TARGET_STEROID < <(Rscript - "$BASE_RUN" <<'RS'
 a <- commandArgs(TRUE)
 d <- readRDS(file.path(a[1],"sensitive","analysis","analysis_design.rds"))
+if(!identical(d$confounder_specification,"Analysis_2026_12_2")) stop("Rebuild overall 07 with December 2 confounders first")
 if (!is.null(d$support_subgroup) && d$support_subgroup != "all") stop("Supply the overall run, not a subgroup")
 stopifnot(length(d$grace_hours)==1,length(d$data_cutoff)==1)
 cat(d$grace_hours,d$data_cutoff,d$target_drug,"\n")
