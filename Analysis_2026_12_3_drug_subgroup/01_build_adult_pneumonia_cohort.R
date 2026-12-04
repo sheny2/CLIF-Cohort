@@ -55,7 +55,6 @@ source(file.path(script_dir, "pneumonia_icd_helpers.R"))
 source(file.path(script_dir, "variable_rules.R"))
 source(file.path(script_dir, "hospital_block_helpers.R"))
 source(file.path(script_dir, "site_helpers.R"))
-source(file.path(script_dir, "steroid_washout_helpers.R"))
 
 args <- commandArgs(trailingOnly = TRUE)
 data_dir <- if (length(args) >= 1L && nzchar(args[1L])) args[1L] else
@@ -977,7 +976,7 @@ respiratory_eligibility[, respiratory_eligible := as.integer(
     concurrent_shock_exclusion == 0L
 )]
 
-# ---- 48-hour systemic-steroid washout, final eligibility and episode selection ----------------------------
+# ---- Final eligibility and one block per patient ----------------------------
 
 eligible_blocks <- merge(
   diagnosis_candidate_blocks,
@@ -1063,25 +1062,6 @@ message("Excluding ", sum(!mapped_site), " eligible hospital block(s) with unmap
 eligible_blocks <- eligible_blocks[mapped_site]
 if (!nrow(eligible_blocks)) stop("No eligible hospital blocks with mapped site remain.")
 assert_mapped_sites(eligible_blocks$source_site_id)
-mapped_blocks_before_washout <- copy(eligible_blocks)
-message("Checking all linked admissions for systemic steroids in [-48 h, time zero)...")
-washout_ids <- unique(hospitalization[patient_id %in% eligible_blocks$patient_id, hospitalization_id])
-washout_source <- open_dataset(file.path(data_dir, "clif_medication_admin_intermittent.parquet"))
-washout_columns <- c("hospitalization_id", "admin_dttm", "med_group",
-                     "med_route_category", "mar_action_category")
-if (!all(washout_columns %in% washout_source$schema$names))
-  stop("Intermittent medication table lacks columns required for steroid washout")
-washout_med <- washout_source |>
-  filter(.data$hospitalization_id %in% washout_ids, .data$med_group == "steroid") |>
-  select(all_of(washout_columns)) |>
-  collect() |> as.data.table()
-eligible_blocks <- flag_prior_systemic_steroids(eligible_blocks, washout_med, hospitalization)
-washout_audit <- eligible_blocks[, .(hospital_blocks = .N, patients = uniqueN(patient_id)),
-  by = .(source_site_id, prior_systemic_steroid_48h)]
-fwrite(washout_audit, file.path(output_dir, "steroid_48h_washout_audit.csv"), na = "")
-eligible_blocks <- eligible_blocks[prior_systemic_steroid_48h == 0L]
-rm(washout_med)
-if (!nrow(eligible_blocks)) stop("No eligible blocks remain after the 48-hour steroid washout")
 eligible_blocks[, eligible_blocks_for_patient := .N, by = patient_id]
 setorder(eligible_blocks, patient_id, admission_dttm, hospital_block_id)
 set.seed(selection_seed)
@@ -1188,8 +1168,6 @@ attrition <- rbindlist(list(
                                  lactate_exclusion_threshold, " mmol/L")),
         count_blocks(no_high_lactate_blocks)),
   cbind(data.table(step = "Eligible blocks with mapped hospital site"),
-        count_blocks(mapped_blocks_before_washout$hospital_block_id)),
-  cbind(data.table(step = "No given enteral/IV systemic steroid in [-48 hours, time zero)"),
         count_blocks(eligible_blocks$hospital_block_id)),
   cbind(data.table(step = "Final cohort: one randomly selected eligible block per patient"),
         count_blocks(cohort$hospital_block_id))
@@ -1295,10 +1273,6 @@ write_parquet_dt(respiratory_eligibility,
 write_parquet_dt(sf_pairs, output_paths[["sf_pairs"]])
 write_parquet_dt(pf_pairs, output_paths[["pf_pairs"]])
 fwrite(attrition, output_paths[["attrition_csv"]], na = "")
-design_summary <- rbindlist(list(design_summary, data.table(
-  parameter = c("steroid_washout_hours", "steroid_washout_definition", "steroid_washout_selection_order"),
-  value = c("48", "Any recorded given enteral/IV systemic steroid in [-48 hours, time zero), across linked admissions; no dose threshold",
-            "Before selection of one eligible block per patient"))), use.names=TRUE)
 fwrite(design_summary, output_paths[["design_csv"]], na = "")
 fwrite(icd_definition, output_paths[["icd_definition_csv"]], na = "")
 

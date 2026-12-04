@@ -30,13 +30,13 @@ run("03_extract_candidate_steroid_administrations.R",file.path(work,c("data","co
 run("04_define_steroid_treatment.R",c(file.path(work,c("candidate","cohort","treatment")),"24"))
 x <- as.data.table(read_parquet(file.path(work,"treatment","steroid_administrations_with_treatment_eligibility.parquet")))
 q <- x[qualifies_as_treatment==1L]
-stopifnot(nrow(x)==10L,nrow(q)==2L,all(q$mar_action_clean=="given"),
+stopifnot(nrow(x)==10L,nrow(q)==3L,all(q$mar_action_clean=="given"),
   q[patient_id=="p1",hours_from_time_zero]==20,
   q[patient_id=="p2",hours_from_time_zero]==30,
-  !any(q$patient_id=="p8"), all(q$med_category_clean=="hydrocortisone"),
+  q[patient_id=="p8",hours_from_time_zero]==6,
   !any(x[mar_action_clean!="given"|is.na(mar_action_clean),qualifies_as_treatment]==1L),
-  x[patient_id=="p5",qualification_reason]=="med_category_not_in_definition",
+  x[patient_id=="p5",qualification_reason]=="unsupported_or_missing_dose_unit",
   x[patient_id=="p7",qualification_reason]=="route_not_eligible_for_drug")
 audit <- fread(file.path(work,"treatment","steroid_administration_action_audit.csv"))
-stopifnot(sum(audit$qualifying_rows)==2L)
+stopifnot(sum(audit$qualifying_rows)==3L)
 cat("PASS: 02--04 source checks, singular label, given-only initiation, late initiation, unknown action, dose/unit/route exclusions.\n")

@@ -578,7 +578,7 @@ event_free_plot <- ggplot(
   labs(
     title = "Severe CAP: freedom from in-hospital death or hospice discharge",
     subtitle = paste(
-      "Qualifying hydrocortisone initiation within the grace period vs",
+      "Qualifying", design$target_drug, "initiation within the grace period vs",
       "no initiation within the grace period; later initiation allowed; five Hopkins hospitals"
     ),
         x = "Days since respiratory-failure start",
@@ -624,7 +624,7 @@ effect_plot <- ggplot(effect_data, aes(x = estimate, y = method)) +
   geom_point(size = 2.5, color = "#7A3E9D") +
   facet_wrap(~ estimand, scales = "free_x", ncol = 1) +
   labs(
-    title = "Estimated hydrocortisone strategy contrasts",
+    title = paste("Estimated",design$target_drug,"strategy contrasts"),
     subtitle = "Positive risk difference indicates more in-hospital death/hospice events; positive RMST difference indicates more event-free time",
     x = "Estimate",
     y = NULL

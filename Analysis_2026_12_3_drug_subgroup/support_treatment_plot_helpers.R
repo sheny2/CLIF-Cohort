@@ -74,9 +74,9 @@ plot_support_by_treatment <- function(cohort, long, design, out) {
         scale_y_continuous(labels = function(x) paste0(round(100 * x), "%")) +
         coord_cartesian(xlim = c(0, window / 24), ylim = c(0, 1), expand = FALSE) +
         guides(fill = guide_legend(nrow = 3, byrow = TRUE)) +
-        labs(title = "Respiratory support over time by observed hydrocortisone group",
+        labs(title = paste("Respiratory support over time:",Sys.getenv("TARGET_STEROID","all steroids")),
           subtitle = paste0("Unweighted; one state per original patient; fixed denominator within each group\n",
-            "Early treated: qualifying IV hydrocortisone within ", grace, " h; comparison: no initiation within ",
+            "Early treated: qualifying target drug within ", grace, " h; comparison: no initiation within ",
             grace, " h, with later initiation allowed"),
           x = "Days since time zero", y = "Patient proportion", fill = "Support / observation state") +
         theme_minimal(base_size = 11) + theme(legend.position = "bottom")

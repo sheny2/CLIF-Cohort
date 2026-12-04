@@ -17,7 +17,7 @@ required<-c(file.path(input,c("pneumonia_ccw_long.parquet","analysis_design.rds"
  file.path(original,c("five_method_results.csv","COMPLETE.txt")))
 if(any(!file.exists(required)))stop("07 must finish first. Missing: ",paste(required[!file.exists(required)],collapse=", "))
 design<-readRDS(file.path(input,"analysis_design.rds"))
-if(!identical(design$analysis_version,"Analysis_2026_12_3_2_enhanced"))stop("Run 07 from Analysis_2026_12_3_2_enhanced first; do not target an older analysis run")
+if(!identical(design$analysis_version,"Analysis_2026_12_3_drug_subgroup"))stop("Run 07 from Analysis_2026_12_3_drug_subgroup first; do not target an older analysis run")
 if(!identical(design$sf_definition,SF_DEFINITION))stop("Rerun 01--07 with the updated same-device categorical S/F rules before 08")
 if(!identical(design$outcome,PRIMARY_OUTCOME))stop("07 outcome differs from the current composite endpoint; rerun 07 first")
 if(!identical(design$discharge_rule,G6_DISCHARGE_RULE))stop("Rerun 07 with the current alive-discharge strategy rule before 08")

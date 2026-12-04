@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 
-# Apply the hydrocortisone-only dose/route definition
+# Apply the clinician-specified systemic glucocorticoid dose/route definition
 # to candidate administrations extracted by 03. Patient-level parquet outputs
 # must remain on the approved Discovery HPC. CSV outputs use small-cell
 # suppression and are intended for review as potentially portable summaries.
@@ -85,11 +85,23 @@ normalize_unit <- function(x) {
 # hydrocortisone 50-mg threshold reflects expected q6h/q8h dosing and the goal
 # of identifying regimens exceeding approximately 150 mg/day hydrocortisone.
 dose_rules <- data.table(
-  med_category_clean = "hydrocortisone",
-  minimum_dose_mg = 50,
-  eligible_routes = "iv",
-  rationale = "Hydrocortisone only; 50 mg per administration, inherited from December 2"
+  med_category_clean = c(
+    "dexamethasone", "hydrocortisone", "prednisone",
+    "methylprednisolone", "prednisolone"
+  ),
+  minimum_dose_mg = c(6, 50, 40, 32, 40),
+  eligible_routes = c("enteral;iv", "iv", "enteral", "enteral;iv", "enteral;iv"),
+  rationale = c(
+    "Clinician-specified minimum dose",
+    "50 mg per administration; typically q6h/q8h",
+    "Clinician-specified minimum dose",
+    "Clinician-specified minimum dose",
+    "Clinician-specified minimum dose"
+  )
 )
+target_drug <- tolower(trimws(Sys.getenv("TARGET_STEROID", "all")))
+if (!target_drug %in% c("all", dose_rules$med_category_clean)) stop("Invalid TARGET_STEROID")
+if (target_drug != "all") dose_rules <- dose_rules[med_category_clean == target_drug]
 fwrite(dose_rules, file.path(output_dir, "steroid_dose_route_rules.csv"), na = "")
 
 administrations[, `:=`(
@@ -232,11 +244,11 @@ write_parquet(
 definition <- rbindlist(list(
   data.table(parameter = c(
     "medication_table", "med_group", "administration_time", "dose_rule",
-    "summary_small_cell_threshold", "grace_hours", "required_mar_action"
+    "target_drug", "summary_small_cell_threshold", "grace_hours", "required_mar_action"
   ), value = c(
     "clif_medication_admin_intermittent", "steroid", "admin_dttm",
-    "hydrocortisone only: IV >=50 mg per administration; MAR given",
-    as.character(small_cell_threshold),
+    "drug-specific per-administration threshold; see steroid_dose_route_rules.csv",
+    target_drug, as.character(small_cell_threshold),
     if (is.finite(grace_hours)) as.character(grace_hours) else "NOT SPECIFIED", "given"
   ))
 ), use.names = TRUE)

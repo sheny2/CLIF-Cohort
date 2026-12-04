@@ -62,19 +62,19 @@ for(i in seq_len(n)) {
  labs[[i]]<-lab
  assessment[[i]]<-data.table(hospitalization_id=hospital[i],recorded_dttm=t0[i]+hours*3600,assessment_category="gcs_total",numerical_value=sample(10:15,length(hours),TRUE))
 }
-write(rbindlist(vitals),"vitals");write(rbindlist(labs),"labs");write(rbindlist(respiratory),"respiratory_support");write(rbindlist(assessment),"patient_assessments")
+extra_vitals <- rbindlist(lapply(seq_len(n),function(i) data.table(
+ hospitalization_id=hospital[i],recorded_dttm=t0[i]-3600,
+ vital_category=c("resp_rate","heart_rate","sbp"),vital_value=c(15+i%%25,70+i%%40,100+i%%45))))
+write(rbind(rbindlist(vitals),extra_vitals),"vitals");write(rbindlist(labs),"labs");r <- rbindlist(respiratory)
+r[,peep_set:=ifelse(device_category%in%c("imv","nippv"),5+seq_len(.N)%%10,NA_real_)]
+r[,lpm_set:=ifelse(device_category=="high_flow_nc",30+seq_len(.N)%%30,NA_real_)]
+write(r,"respiratory_support");write(rbindlist(assessment),"patient_assessments")
 group <- sample(c("early","late","never"),n,TRUE)
 init <- ifelse(group=="early",runif(n,.5,23),ifelse(group=="late",runif(n,30,150),800))
 med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group="steroid",med_category="hydrocortisone",
  med_route_category="iv",med_dose=50,med_dose_unit="mg",mar_action_category="given")
 med[7,mar_action_category:="not_given"]
 med[8,admin_dttm:=t0[8]+6*3600]
-# Washout applies to any systemic steroid/dose, including non-hydrocortisone.
-med <- rbind(med, data.table(hospitalization_id=hospital[c(9,10,11,12,13,14)],
- admin_dttm=t0[c(9,10,11,12,13,14)]+c(-1,-48,-48-1/3600,0,-2,-2)*3600,
- med_group="steroid",med_category=c("hydrocortisone",rep("dexamethasone",5)),
- med_route_category=c(rep("iv",5),"inhaled"),med_dose=1,med_dose_unit="mg",
- mar_action_category=c(rep("given",4),"not_given","given")))
 write(med,"medication_admin_intermittent")
 Sys.setenv(TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
@@ -85,8 +85,7 @@ run <- function(script,args) {
 cohort<-file.path(work,"cohort");profile<-file.path(work,"profile");candidate<-file.path(work,"candidate");treatment<-file.path(work,"treatment")
 run("01_build_adult_pneumonia_cohort.R",c(data,cohort))
 c<-as.data.table(read_parquet(file.path(cohort,"adult_pneumonia_cohort.parquet")))
-stopifnot(!any(c("p0005","p0009","p0010")%in%c$patient_id),nrow(c)==n-3,
- all(c$prior_systemic_steroid_48h==0L),all(c("p0011","p0012","p0013","p0014")%in%c$patient_id))
+stopifnot(!"p0005"%in%c$patient_id,nrow(c)==n-1)
 design01 <- fread(file.path(cohort,"adult_pneumonia_cohort_design.csv"))
 stopifnot(as.numeric(design01[parameter=="hfno_spo2_max",value])==97)
 run("02_profile_glucocorticoid_sources.R",c(data,profile))
@@ -161,9 +160,11 @@ for(component in diag96$site_components) {
  stopifnot(all(abs(component$raw_W0[,17]-component$raw_W0[,16])<1e-10))
 }
 stopifnot(late96>0)
+spec_enhanced <- fread(file.path(result,"aggregate","analysis","ipcw_model_specification.csv"))
+stopifnot(all(c("severity_resp_rate_model","severity_peep_set_model")%in%spec_enhanced$term))
 # Step 08 must accept the new version and produce the sixth method.
 run("08_local_ccw_meta_analysis.R",result)
 stopifnot(nrow(fread(file.path(result,"aggregate","local_ccw_meta","six_method_results.csv")))==6L)
 qual <- as.data.table(read_parquet(file.path(treatment,"qualifying_steroid_administrations.parquet")))
-stopifnot(all(qual$med_category_clean=="hydrocortisone"),all(qual$dose_mg>=50),all(qual$med_route_clean=="iv"))
-cat("PASS: hydrocortisone-only 01--08 pipeline, 48-hour washout boundaries, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")
+stopifnot(all(qual$med_category_clean%in%c("dexamethasone","hydrocortisone","prednisone","methylprednisolone","prednisolone")))
+cat("PASS: five-drug-capable enhanced 01--08 pipeline, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")

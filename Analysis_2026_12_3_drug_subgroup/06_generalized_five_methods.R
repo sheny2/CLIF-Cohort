@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Dedicated five-method library for the December 3, 2026 hydrocortisone-only standalone analysis.
+# Dedicated five-method library for the December 3, 2026 drug-specific standalone analysis.
 # Strategy 1: initiate by grace end; strategy 0: initiation later or never.
 # Site-specific logistic initiation models use untreated grace-period rows.
 # Adherence weights freeze after grace; natural-censoring weights may continue.

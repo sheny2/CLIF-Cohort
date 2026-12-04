@@ -360,12 +360,15 @@ if (length(missing_steroid)) {
   stop("Qualifying steroid file is missing: ",
        paste(missing_steroid, collapse = ", "))
 }
-if (!"med_category_clean" %in% names(steroid) ||
-    any(is.na(steroid$med_category_clean) | steroid$med_category_clean != "hydrocortisone"))
-  stop("This analysis requires hydrocortisone-only 04 outputs; rebuild 01--04 in this folder")
-if (!"prior_systemic_steroid_48h" %in% names(cohort) ||
-    any(is.na(cohort$prior_systemic_steroid_48h) | cohort$prior_systemic_steroid_48h != 0L))
-  stop("This analysis requires the 48-hour washout cohort; rebuild 01 in this folder")
+target_drug <- tolower(trimws(Sys.getenv("TARGET_STEROID", "all")))
+allowed_drugs <- c("dexamethasone","hydrocortisone","prednisone","methylprednisolone","prednisolone")
+if (!target_drug %in% c("all",allowed_drugs)) stop("Invalid TARGET_STEROID")
+if (!"med_category_clean" %in% names(steroid)) stop("Rebuild 04 with drug-specific metadata")
+if (target_drug != "all" && any(is.na(steroid$med_category_clean) | steroid$med_category_clean != target_drug))
+  stop("04 outputs do not match TARGET_STEROID; use the matching drug treatment folder")
+definition <- fread(file.path(treatment_dir,"steroid_treatment_definition.csv"))
+if (!identical(definition[parameter=="target_drug",value],target_drug))
+  stop("Treatment metadata do not match TARGET_STEROID; rebuild 04")
 steroid[, `:=`(
   hospital_block_id = as.character(hospital_block_id),
   admin_dttm = as.POSIXct(admin_dttm, tz = "UTC")
@@ -998,16 +1001,17 @@ stopifnot(
 
 design <- list(
   source = "Hopkins multisite EHR data in CLIF 2.1 format",
-  analysis_version = "Analysis_2026_12_3_2_enhanced",
+  analysis_version = "Analysis_2026_12_3_drug_subgroup",
   sf_definition = SF_DEFINITION,
   measurement_processing = "Chad bounds; nearest same-block fallback; no winsorization",
   analysis_unit = "one eligible hospitalization block per patient",
   time_zero = "respiratory-failure start",
-  treatment = "first given IV hydrocortisone administration >=50 mg",
-  steroid_washout = "No recorded given enteral/IV systemic steroid in [-48 hours, time zero); applied before episode selection",
-  strategy_1 = "initiate qualifying IV hydrocortisone within grace unless discharged alive untreated by the deadline",
+  treatment = paste("first qualifying given administration:",target_drug),
+  target_drug = target_drug,
+  steroid_washout = "None; December 2 cohort construction",
+  strategy_1 = "initiate qualifying target drug within grace unless discharged alive untreated by the deadline",
   discharge_rule = "untreated_alive_discharge_by_grace_compatible_both_v1",
-  strategy_0 = "do not initiate qualifying IV hydrocortisone within the grace period; later initiation allowed",
+  strategy_0 = "do not initiate qualifying target drug within the grace period; later initiation allowed",
   outcome = PRIMARY_OUTCOME,
   alive_discharge = "Other alive discharge is event-free, not censoring; subsequent post-discharge death excluded",
   step_hours = step_hours,

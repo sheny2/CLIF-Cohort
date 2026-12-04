@@ -16,15 +16,15 @@ BASE_RUN="$(cd "$BASE_RUN" && pwd)"
 export CLIF_DATA_DIR="${2:-${CLIF_DATA_DIR:-/projects/emulate_icu/rclif_2_1}}"
 export R_DATATABLE_NUM_THREADS=1
 export SUMMARY_SMALL_CELL_THRESHOLD="${SUMMARY_SMALL_CELL_THRESHOLD:-1}"
-read -r TREATMENT_GRACE_HOURS CUTOFF < <(Rscript - "$BASE_RUN" <<'RS'
+read -r TREATMENT_GRACE_HOURS CUTOFF TARGET_STEROID < <(Rscript - "$BASE_RUN" <<'RS'
 a <- commandArgs(TRUE)
 d <- readRDS(file.path(a[1],"sensitive","analysis","analysis_design.rds"))
 if (!is.null(d$support_subgroup) && d$support_subgroup != "all") stop("Supply the overall run, not a subgroup")
 stopifnot(length(d$grace_hours)==1,length(d$data_cutoff)==1)
-cat(d$grace_hours,d$data_cutoff,"\n")
+cat(d$grace_hours,d$data_cutoff,d$target_drug,"\n")
 RS
 )
-export TREATMENT_GRACE_HOURS
+export TREATMENT_GRACE_HOURS TARGET_STEROID
 COHORT="$BASE_RUN/sensitive/cohort"
 TREATMENT="$BASE_RUN/sensitive/steroid_treatment"
 test -f "$COHORT/adult_pneumonia_cohort.parquet"
