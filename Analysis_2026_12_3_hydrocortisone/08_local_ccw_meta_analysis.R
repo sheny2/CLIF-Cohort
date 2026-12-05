@@ -17,12 +17,14 @@ required<-c(file.path(input,c("pneumonia_ccw_long.parquet","analysis_design.rds"
  file.path(original,c("five_method_results.csv","COMPLETE.txt")))
 if(any(!file.exists(required)))stop("07 must finish first. Missing: ",paste(required[!file.exists(required)],collapse=", "))
 design<-readRDS(file.path(input,"analysis_design.rds"))
-if(!identical(design$analysis_version,"Analysis_2026_12_2"))stop("Run 07 from Analysis_2026_12_2 first; do not target an older analysis run")
+if(!identical(design$confounder_specification,"enhanced_full"))stop("Rebuild 07 using this hydrocortisone pipeline with the full enhanced confounders")
+if(!identical(design$analysis_version,"Analysis_2026_12_3_hydrocortisone"))stop("Run 07 from Analysis_2026_12_3_hydrocortisone first; do not target an older analysis run")
 if(!identical(design$sf_definition,SF_DEFINITION))stop("Rerun 01--07 with the updated same-device categorical S/F rules before 08")
 if(!identical(design$outcome,PRIMARY_OUTCOME))stop("07 outcome differs from the current composite endpoint; rerun 07 first")
 if(!identical(design$discharge_rule,G6_DISCHARGE_RULE))stop("Rerun 07 with the current alive-discharge strategy rule before 08")
 out<-file.path(run_root,"aggregate","local_ccw_meta");sensitive<-file.path(run_root,"sensitive","local_ccw_meta")
 dir.create(out,recursive=TRUE,showWarnings=FALSE);dir.create(sensitive,recursive=TRUE,showWarnings=FALSE)
+figures_dir<-file.path(out,"figures");dir.create(figures_dir,recursive=TRUE,showWarnings=FALSE)
 unlink(file.path(out,"COMPLETE.txt"))
 write<-function(x,f) {
  if(any(c("patient_id","hospital_block_id","hospitalization_id",".uid")%in%names(x)))stop("Identifier in aggregate output")
@@ -140,7 +142,7 @@ forest<-function(z,levels,title,filename) {
   facet_wrap(~estimand,scales="free_x",ncol=1)+
   labs(title=title,subtitle=PRIMARY_OUTCOME,x="Estimate and 95% CI",y=NULL,
     caption="Positive RD: more adverse events; positive event-free time difference: benefit. Meta-analysis: REML + Hartung–Knapp.")+theme_minimal(base_size=11)
- ggsave(file.path(out,filename),p,width=12,height=9,dpi=200)
+ ggsave(file.path(figures_dir,filename),p,width=12,height=9,dpi=200)
 }
 forest(plot_data(six,"method"),six$method,"Six-method treatment-effect comparison","six_method_effect_comparison.png")
 # Each site's estimate, with the primary overall CCW MA as the bottom row.
@@ -164,16 +166,16 @@ p<-ggplot(site_rr,aes(risk_ratio,method,color=overall,shape=overall))+
  labs(title="Site-specific CCW risk ratios and overall meta-analysis",subtitle=PRIMARY_OUTCOME,
  x="Risk ratio (log scale), 95% CI",y=NULL,
  caption="Overall CCW MA: REML random effects with Hartung–Knapp 95% CI.")+theme_minimal(base_size=11)
-ggsave(file.path(out,"local_ccw_site_risk_ratio_forest.png"),p,width=12,height=6,dpi=200)
+ggsave(file.path(figures_dir,"local_ccw_site_risk_ratio_forest.png"),p,width=12,height=6,dpi=200)
 rr<-six[,.(method,risk_ratio,risk_ratio_lower,risk_ratio_upper)]
 rr[,method:=factor(method,levels=rev(six$method))]
 p<-ggplot(rr,aes(risk_ratio,method))+geom_vline(xintercept=1,linetype=3)+
  geom_errorbar(aes(xmin=risk_ratio_lower,xmax=risk_ratio_upper),orientation="y",width=.18,na.rm=TRUE)+
  geom_point(size=2.7,na.rm=TRUE)+scale_x_log10()+labs(title="Six-method primary-outcome risk ratios",subtitle=PRIMARY_OUTCOME,
  x="Risk ratio (log scale), 95% CI",y=NULL)+theme_minimal()
-ggsave(file.path(out,"six_method_risk_ratio_forest.png"),p,width=12,height=6,dpi=200)
+ggsave(file.path(figures_dir,"six_method_risk_ratio_forest.png"),p,width=12,height=6,dpi=200)
 writeLines(c("08 fits weights AND weighted event-free outcome curves within each site independently.",
- "Screened raw values/prior-only measurements and selected variable definitions come from 07; imputation and scaling are recalculated locally; no winsorization.",
+ "Screened raw values/adjacent measurement fills and selected variable definitions come from 07; imputation and scaling are recalculated locally; no winsorization.",
  "Initiation numerator rates, denominator fits and clipping are site-local; no common cross-site numerator is reused.",
  "Site effects/SEs are pooled: RD and event-free time on original scales, RR/OR on log scales.",
  "Primary pooling: REML random effects with Hartung-Knapp 95% t intervals; fixed-effect inverse-variance pooling is supplementary.",

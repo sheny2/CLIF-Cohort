@@ -2,7 +2,7 @@
 
 # Build an ED-admitted adult pneumonia respiratory-failure cohort from Hopkins EHR data represented in CLIF format.
 #
-# Analytic unit: One randomly selected eligible hospitalization block per patient,
+# Analytic unit: One randomly selected eligible hospitalization block per patient, 
 # with encounters merged when separated by no more than six hours.
 #
 # Inclusion criteria:
@@ -72,7 +72,7 @@ output_dir <- if (length(args) >= 2L && nzchar(args[2L])) args[2L] else
   file.path(script_dir, "results", "default", "sensitive", "cohort")
 
 case_definition <- if (length(args) >= 3L && nzchar(args[3L])) args[3L] else
-  Sys.getenv("PNEUMONIA_CASE_DEFINITION", unset = "poa_any")
+  Sys.getenv("PNEUMONIA_CASE_DEFINITION", unset = "poa_any") 
 case_definition <- tolower(trimws(case_definition))
 if (!case_definition %in% c("poa_any", "poa")) {
   stop(
@@ -122,7 +122,7 @@ baseline_pairing_hours <- 4
 fio2_pairing_hours <- 4
 fio2_min <- 0.21
 fio2_max <- 1
-spo2_min <- 70
+spo2_min <- 70 
 spo2_max <- 97
 hfno_sf_max_exclusive <- 315
 hfno_fio2_min_exclusive <- 0.50
@@ -331,7 +331,7 @@ hospitalization <- hospitalization[
   by = hospitalization_id
 ]
 
-# Assign the hospital/site associated with each component encounter.
+# Assign the hospital/site associated with each component encounter. 
 site_assignment_source <- "fallback_site_id"
 site_source_column <- ""
 deferred_adt_site_assignment <- FALSE
@@ -978,13 +978,6 @@ respiratory_eligibility[, respiratory_eligible := as.integer(
 
 # ---- Final eligibility and one block per patient ----------------------------
 
-source(file.path(script_dir, "protocol_helpers.R"))
-protocol <- apply_protocol_eligibility(qualifying_episode, hospital_block_crosswalk_all,
-  hospitalization, diagnosis, data_dir, weight_summary, output_dir)
-respiratory_eligibility <- merge(respiratory_eligibility, protocol, by="hospital_block_id", all.x=TRUE)
-respiratory_eligibility[, respiratory_eligible := as.integer(
- death_before_time_zero == 0L & limited_code_status == 0L & protocol_eligible == TRUE)]
-
 eligible_blocks <- merge(
   diagnosis_candidate_blocks,
   respiratory_eligibility[respiratory_eligible == 1L],
@@ -1179,10 +1172,6 @@ attrition <- rbindlist(list(
   cbind(data.table(step = "Final cohort: one randomly selected eligible block per patient"),
         count_blocks(cohort$hospital_block_id))
 ), use.names = TRUE, fill = TRUE)
-attrition <- attrition[!grepl("Blocks without norepinephrine|Blocks without active vasopressin|IMV low-dose", step)]
-protocol_flow <- protocol_attrition(protocol[hospital_block_id %in% code_status_blocks], hospital_blocks, hospital_block_crosswalk_all)
-pos <- which(attrition$step == "Eligible blocks with mapped hospital site")
-attrition <- rbindlist(list(attrition[seq_len(pos-1L)], protocol_flow, attrition[pos:nrow(attrition)]), fill=TRUE)
 attrition[, excluded_hospital_blocks_from_previous := NA_integer_]
 for (i in 2:nrow(attrition)) {
   if (!is.na(attrition$n_hospital_blocks[i - 1L]) &&

@@ -15,5 +15,8 @@ x<-data.table(hospital_block_id=c('A','A','B','B','D'),
 x[,recorded_dttm:=as.POSIXct(measurement_seconds,origin='1970-01-01',tz='UTC')]
 work<-tempfile();dir.create(work)
 y<-fill_adjacent_measurements(a,x,grid,'temperature',4,work,work)
-stopifnot(all(is.na(y$value)))
-cat('PASS: no unbounded or future fallback after bounded prior carry-forward.\n')
+stopifnot(y[hospital_block_id=='A',value]==38,y[hospital_block_id=='B',value]==35,
+ is.na(y[hospital_block_id=='C',value]),is.na(y[hospital_block_id=='D',value]))
+audit<-fread(file.path(work,'adjacent_fill_audit_temperature.csv'))
+stopifnot(audit$filled_adjacent==2L,audit$filled_future==1L)
+cat('PASS: Chad bounds, future nearest fills, earlier tie-break, no cross-block borrowing, no new post-discharge fill, and audit counts.\n')

@@ -59,6 +59,8 @@ if (nzchar(cutoff_text) && is.na(specified_cutoff_dttm)) {
   stop("DATA_CUTOFF_DATE must be parseable as YYYY-MM-DD.", call. = FALSE)
 }
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+figures_dir <- file.path(output_dir,"figures")
+dir.create(figures_dir,recursive=TRUE,showWarnings=FALSE)
 
 cohort_path <- file.path(cohort_dir, "adult_pneumonia_cohort.parquet")
 treatment_path <- file.path(treatment_dir, "steroid_treatment_assignment.parquet")
@@ -98,12 +100,7 @@ write_summary <- function(x, filename) {
 
 message("Reading cohort and treatment assignment on HPC...")
 cohort <- as.data.table(read_parquet(cohort_path))
-support_subset <- Sys.getenv("SUPPORT_SUBGROUP", "all")
-if (support_subset != "all") cohort <- cohort[respiratory_support_category == support_subset]
 assert_mapped_sites(cohort$source_site_id)
-write_summary(cohort[,.(patients=.N,median_observed_h=median(steroid_lookback_observed_h),
- min_observed_h=min(steroid_lookback_observed_h),max_observed_h=max(steroid_lookback_observed_h)),
- by=.(source_site_id,steroid_history)],"selected_cohort_steroid_history.csv")
 treatment <- as.data.table(read_parquet(treatment_path))
 required_cohort <- c("patient_id", "hospital_block_id", "respiratory_failure_start")
 missing_cohort <- setdiff(required_cohort, names(cohort))
@@ -568,7 +565,7 @@ if (file.exists(attrition_path)) {
               hjust = -0.08, size = 3.6) +
     expand_limits(x = max(attrition_plot$n_hospital_blocks) * 1.17) +
     labs(title = "Pneumonia cohort eligibility", x = "Hospital blocks", y = NULL)
-  ggsave(file.path(output_dir, "plot_cohort_attrition.png"), p,
+  ggsave(file.path(figures_dir, "plot_cohort_attrition.png"), p,
          width = 11, height = 6.8, dpi = 300)
 }
 
@@ -579,7 +576,7 @@ if (nrow(site_plot)) {
               vjust = -0.35) +
     expand_limits(y = max(site_plot$n_reportable) * 1.12) +
     labs(title = "Final cohort by hospital", x = "Hospital", y = "Patients")
-  ggsave(file.path(output_dir, "plot_cohort_by_site.png"), p,
+  ggsave(file.path(figures_dir, "plot_cohort_by_site.png"), p,
          width = 8, height = 5.5, dpi = 300)
 }
 
@@ -596,7 +593,7 @@ if ("length_of_stay_days" %in% names(cohort)) {
            subtitle = "Values above 60 days truncated to the final bin",
            x = "Length of stay, days", y = "Patients") +
       theme(axis.text.x = element_text(angle = 45, hjust = 1))
-    ggsave(file.path(output_dir, "plot_length_of_stay.png"), p,
+    ggsave(file.path(figures_dir, "plot_length_of_stay.png"), p,
            width = 9, height = 5.8, dpi = 300)
   }
 }
@@ -638,7 +635,7 @@ make_timing_plot <- function(x) {
     scale_x_continuous(breaks = sort(unique(c(seq(0, 672, by = 96), 24))),
                        limits = c(0, 672), expand = expansion(mult = c(0, 0))) +
     facet_wrap(~event_type, ncol = 1, scales = "free_y") +
-    labs(title = "Primary outcome and first qualifying steroid administration through day 28",
+    labs(title = "Primary outcome and hydrocortisone initiation through day 28",
          subtitle = "Six-hour bins; each patient counted once per panel",
          x = "Hours since respiratory-failure time zero (672 hours = 28 days)",
          y = "Patients per six-hour interval",
@@ -647,15 +644,8 @@ make_timing_plot <- function(x) {
                          "patients receiving steroids before time zero may be continuing treatment.")) +
     theme(legend.position = "bottom")
 }
-ggsave(file.path(output_dir, "plot_outcome_and_treatment_timing.png"),
+ggsave(file.path(figures_dir, "plot_outcome_and_treatment_timing.png"),
        make_timing_plot(timing_plot), width = 12, height = 8, dpi = 300)
-ggsave(file.path(output_dir, "plot_treatment_timing.png"),
-       make_timing_plot(timing_plot[event_type != PRIMARY_EVENT_LABEL]),
-       width = 12, height = 5.5, dpi = 300)
-ggsave(file.path(output_dir, "plot_outcome_timing.png"),
-       make_timing_plot(timing_plot[event_type == PRIMARY_EVENT_LABEL]),
-       width = 12, height = 5.5, dpi = 300)
-
 grace_plot <- copy(timing_plot_results$grace_comparison)
 grace_plot[, grace_window := factor(paste0(grace_hours, " hours"),
                                     levels = c("24 hours", "96 hours"))]
@@ -668,7 +658,7 @@ p <- ggplot(grace_plot, aes(grace_window, n_reportable, fill = grace_window)) +
        subtitle = "Cumulative counts at 24 and 96 hours in the same cohort",
        x = "Grace period", y = "Patients",
        caption = "Observed through the configured data cutoff; not adjusted rates or treatment effects.")
-ggsave(file.path(output_dir, "plot_grace_period_comparison.png"), p,
+ggsave(file.path(figures_dir, "plot_grace_period_comparison.png"), p,
        width = 11, height = 5.5, dpi = 300)
 
 if (nrow(outcome_plot)) {
@@ -680,7 +670,7 @@ if (nrow(outcome_plot)) {
     labs(title = "Observed in-hospital death or hospice discharge by day 28",
          x = NULL, y = "In-hospital death or hospice discharge (%)") +
     theme(axis.text.x = element_text(angle = 15, hjust = 1))
-  ggsave(file.path(output_dir, "plot_outcome_by_treatment.png"), p,
+  ggsave(file.path(figures_dir, "plot_outcome_by_treatment.png"), p,
          width = 8.5, height = 5.5, dpi = 300)
 }
 
@@ -691,7 +681,7 @@ if (nrow(missing_plot)) {
     geom_col(fill = "#636363") +
     labs(title = "Missingness in selected cohort variables",
          x = "Missing (%)", y = NULL)
-  ggsave(file.path(output_dir, "plot_missingness.png"), p,
+  ggsave(file.path(figures_dir, "plot_missingness.png"), p,
          width = 8.5, height = 6, dpi = 300)
 }
 
@@ -716,7 +706,9 @@ cat("Summary results: ", normalizePath(output_dir), "\n", sep = "")
 source(file.path(script_dir,"variable_rules.R"))
 source(file.path(script_dir,"sf_pairing_helpers.R"))
 source(file.path(script_dir,"analysis_eda_helpers.R"))
+source(file.path(script_dir,"severity_confounder_helpers.R"))
 source(file.path(script_dir,"analysis_preparation.R"))
+source(file.path(script_dir,"support_treatment_plot_helpers.R"))
 eda_sensitive <- if(length(args)>=7L && nzchar(args[7])) args[7] else
  file.path(dirname(dirname(output_dir)),"sensitive","eda_preparation")
 dir.create(eda_sensitive,recursive=TRUE,showWarnings=FALSE)
@@ -724,4 +716,8 @@ grace <- as.numeric(Sys.getenv("TREATMENT_GRACE_HOURS","24"))
 if(!is.finite(grace)||grace<6||grace>=672||grace%%6!=0)stop("Invalid grace hours")
 prepared <- prepare_analysis_inputs(data_dir,cohort_dir,treatment_dir,eda_sensitive,
  output_dir,grace,cutoff_text,0L)
+message("Plotting respiratory support by observed early-treatment group...")
+plot_support_by_treatment(prepared$cohort, prepared$long, prepared$design,
+ file.path(output_dir, "support_by_treatment"),
+ figures_dir=file.path(output_dir,"figures","support_by_treatment"))
 writeLines("Complete",file.path(output_dir,"COMPLETE.txt"))

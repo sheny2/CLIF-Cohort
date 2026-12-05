@@ -13,6 +13,7 @@ source(file.path(root,"variable_rules.R"))
 source(file.path(root,"sf_pairing_helpers.R"))
 source(file.path(root,"outcome_helpers.R"))
 source(file.path(root,"analysis_eda_helpers.R"))
+source(file.path(root,"severity_confounder_helpers.R"))
 source(file.path(root,"analysis_preparation.R"))
 source(file.path(root,"site_helpers.R"))
 source(file.path(root,"weight_diagnostics.R"))
@@ -26,6 +27,8 @@ grace_hours <- suppressWarnings(as.numeric(Sys.getenv("TREATMENT_GRACE_HOURS","2
 if(!is.finite(grace_hours) || grace_hours<6 || grace_hours>=672 || grace_hours%%6!=0) stop("Grace hours must be a multiple of 6 below 672")
 if(normalizePath(out,mustWork=FALSE)%in%vapply(c(data_dir,cohort_dir,treatment_dir),normalizePath,character(1),mustWork=FALSE)) stop("Use a separate output folder")
 agg <- shareable_dir <- file.path(out,"aggregate","analysis")
+figures_dir <- file.path(agg,"figures")
+dir.create(figures_dir,recursive=TRUE,showWarnings=FALSE)
 sensitive <- sensitive_dir <- file.path(out,"sensitive","analysis")
 dir.create(agg,recursive=TRUE,showWarnings=FALSE);dir.create(sensitive,recursive=TRUE,showWarnings=FALSE)
 write_agg <- write_shareable_csv <- function(x,f) {
@@ -33,18 +36,18 @@ write_agg <- write_shareable_csv <- function(x,f) {
  fwrite(x,file.path(agg,f),na="")
 }
 write_sensitive_csv <- function(x,f) fwrite(x,file.path(sensitive,f),na="")
-state <- prepare_analysis_inputs(data_dir,cohort_dir,treatment_dir,sensitive,agg,grace_hours,cutoff_text,0L)
+state <- prepare_analysis_inputs(data_dir,cohort_dir,treatment_dir,sensitive,agg,grace_hours,cutoff_text,0L,write_eda_outputs=FALSE)
 invisible(list2env(state,envir=environment()));rm(state)
 site_summary <- cohort[,.(patients=.N,events_28d=sum(delta)),by=site]
 cohort[, initiation_group := fcase(S<=tau,"Within grace period",S<=M,"Later initiation",default="No observed initiation through day 28")]
 write_agg(cohort[,.(patients=.N,events_28d=sum(delta)),by=.(site,initiation_group)],"initiation_groups_by_site.csv")
 write_agg(data.table(parameter=c("strategy_1","strategy_0","grace_hours","horizon_days","missing_data_rules","outcome"),
- value=c(design$strategy_1,design$strategy_0,as.character(grace_hours),as.character(horizon_days),"Chad bounds; bounded prior carry-forward for other covariates; prior-only same-device categorical S/F; gases excluded; no winsorization",PRIMARY_OUTCOME)),"early_initiation_design.csv")
+ value=c(design$strategy_1,design$strategy_0,as.character(grace_hours),as.character(horizon_days),"Chad bounds; adjacent filling for other covariates; prior-only same-device categorical S/F; gases excluded; no winsorization",PRIMARY_OUTCOME)),"early_initiation_design.csv")
 writeLines(c("Initiation within grace unless discharged alive untreated by the deadline; later initiation is allowed in controls.",
  "Control clones are censored only for initiation within grace. Later initiation does not censor them.",
  "Untreated alive discharge by grace end remains compatible with both clones. Weights freeze at ordinary alive discharge; adherence weights otherwise freeze at grace end.",
  "All other preparation, six-hour grid/event boundary conventions and 1st/99th percentile weight truncation follow the original methods.",
- "Non-S/F measurements use bounded prior-only carry-forward. Other numeric gaps use decision-risk-set medians plus indicators.",
+ "Non-S/F measurement gaps use nearest valid same-block measurements, with future-use and distance audits. Other numeric gaps use decision-risk-set medians plus indicators.",
  "All five methods, including landmark, use in-hospital death or hospice discharge by day 28.",
  "Observed early-treatment labels do not replace CCW cloning: primary events during grace remain handled by the inherited clone risk sets.",
  "HFNO eligibility requires SpO2 <=97%; other cohort eligibility and steroid definitions follow the original pipeline."
@@ -69,7 +72,7 @@ analysis <- withCallingHandlers(
     lag_initial = 0,
     model_terms = list(
       initiation_denominator = c(
-        ".time_f", sprintf(".time_f:%s", intersect(c("baseline_support_imv","baseline_support_nippv"), baseline_covariates)), baseline_covariates, time_varying_covariates,
+        ".time", baseline_covariates, time_varying_covariates,
         paste0("lag_", time_varying_covariates)
       ),
       initiation_numerator = ".time",
@@ -471,7 +474,7 @@ for (method_key_value in names(balance_method_labels)) {
 
   ggsave(
     file.path(
-      shareable_dir,
+      figures_dir,
       paste0("love_plot_", method_key_value, ".png")
     ),
     love_plot,
@@ -576,10 +579,7 @@ event_free_plot <- ggplot(
   coord_cartesian(ylim = c(0, 1)) +
   labs(
     title = "Severe CAP: freedom from in-hospital death or hospice discharge",
-    subtitle = paste(
-      "Qualifying glucocorticoid initiation within the grace period vs",
-      "no initiation within the grace period; later initiation allowed; five Hopkins hospitals"
-    ),
+    subtitle = paste(strwrap(paste("Qualifying", design$target_drug, "initiation within the grace period vs no initiation within grace; later initiation allowed; five Hopkins hospitals"),width=100),collapse="\n"),
         x = "Days since respiratory-failure start",
     y = "Estimated probability free of the primary outcome",
     color = NULL,
@@ -588,7 +588,7 @@ event_free_plot <- ggplot(
   theme_minimal(base_size = 11) +
   theme(legend.position = "bottom", panel.grid.minor = element_blank())
 ggsave(
-  file.path(shareable_dir, "five_method_event_free_comparison.png"),
+  file.path(figures_dir, "five_method_event_free_comparison.png"),
   event_free_plot,
   width = 11,
   height = 10,
@@ -623,15 +623,15 @@ effect_plot <- ggplot(effect_data, aes(x = estimate, y = method)) +
   geom_point(size = 2.5, color = "#7A3E9D") +
   facet_wrap(~ estimand, scales = "free_x", ncol = 1) +
   labs(
-    title = "Estimated glucocorticoid strategy contrasts",
-    subtitle = "Positive risk difference indicates more in-hospital death/hospice events; positive RMST difference indicates more event-free time",
+    title = paste("Estimated",design$target_drug,"strategy contrasts"),
+    subtitle = paste(strwrap("Positive risk difference indicates more in-hospital death/hospice events; positive RMST difference indicates more event-free time", width=85),collapse="\n"),
     x = "Estimate",
     y = NULL
   ) +
   theme_minimal(base_size = 11) +
   theme(panel.grid.minor = element_blank())
 ggsave(
-  file.path(shareable_dir, "five_method_effect_comparison.png"),
+  file.path(figures_dir, "five_method_effect_comparison.png"),
   effect_plot,
   width = 9,
   height = 7,

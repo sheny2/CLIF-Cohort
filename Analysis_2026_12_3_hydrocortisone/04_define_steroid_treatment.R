@@ -81,23 +81,14 @@ normalize_unit <- function(x) {
   gsub("[^a-z]", "", value)
 }
 
-# Thresholds are per administration, as specified by the clinical team. The
-# hydrocortisone 50-mg threshold reflects expected q6h/q8h dosing and the goal
-# of identifying regimens exceeding approximately 150 mg/day hydrocortisone.
+# Treatment is exactly 50 mg IV hydrocortisone per administration.
+# Equivalent recognized mass units are converted to mg below.
+target_drug <- "hydrocortisone"
 dose_rules <- data.table(
-  med_category_clean = c(
-    "dexamethasone", "hydrocortisone", "prednisone",
-    "methylprednisolone", "prednisolone"
-  ),
-  minimum_dose_mg = c(6, 50, 40, 32, 40),
-  eligible_routes = c("enteral;iv", "iv", "enteral", "enteral;iv", "enteral;iv"),
-  rationale = c(
-    "Clinician-specified minimum dose",
-    "50 mg per administration; typically q6h/q8h",
-    "Clinician-specified minimum dose",
-    "Clinician-specified minimum dose",
-    "Clinician-specified minimum dose"
-  )
+  med_category_clean = "hydrocortisone",
+  required_dose_mg = 50,
+  eligible_routes = "iv",
+  rationale = "Exactly 50 mg IV per administration"
 )
 fwrite(dose_rules, file.path(output_dir, "steroid_dose_route_rules.csv"), na = "")
 
@@ -118,7 +109,7 @@ administrations[, dose_mg := fcase(
   default = NA_real_
 )]
 administrations[dose_rules, on = "med_category_clean", `:=`(
-  minimum_dose_mg = i.minimum_dose_mg,
+  required_dose_mg = i.required_dose_mg,
   eligible_routes = i.eligible_routes
 )]
 administrations[, route_eligible_for_drug := mapply(
@@ -130,11 +121,11 @@ administrations[, route_eligible_for_drug := mapply(
 administrations[, qualification_reason := fcase(
   !med_group_clean %in% "steroid", "not_steroid_med_group",
   !mar_action_clean %in% "given", "administration_not_given_or_unknown",
-  is.na(minimum_dose_mg), "med_category_not_in_definition",
+  is.na(required_dose_mg), "med_category_not_in_definition",
   is.na(med_dose_numeric) | med_dose_numeric <= 0, "missing_or_nonpositive_dose",
   is.na(dose_mg), "unsupported_or_missing_dose_unit",
   !route_eligible_for_drug, "route_not_eligible_for_drug",
-  dose_mg < minimum_dose_mg, "dose_below_drug_threshold",
+  abs(dose_mg - required_dose_mg) > 1e-8, "dose_not_50_mg",
   default = "qualifying_treatment_administration"
 )]
 administrations[, qualifies_as_treatment := as.integer(
@@ -154,11 +145,6 @@ if (!"hours_from_time_zero" %in% names(administrations) &&
   ))]
 }
 
-if (Sys.getenv("HYDRO_SHOCK_SENSITIVITY", "0") == "1") {
- source(file.path(script_dir, "protocol_helpers.R"))
- administrations <- classify_hydrocortisone_courses(administrations, cohort,
-   Sys.getenv("CLIF_DATA_DIR"), cohort_dir)
-}
 qualifying <- administrations[qualifies_as_treatment == 1L]
 setorder(qualifying, patient_id, hospital_block_id, admin_dttm)
 first_qualifying <- qualifying[, .SD[1L], by = .(patient_id, hospital_block_id)]
@@ -246,11 +232,11 @@ write_parquet(
 definition <- rbindlist(list(
   data.table(parameter = c(
     "medication_table", "med_group", "administration_time", "dose_rule",
-    "summary_small_cell_threshold", "grace_hours", "required_mar_action"
+    "target_drug", "summary_small_cell_threshold", "grace_hours", "required_mar_action"
   ), value = c(
     "clif_medication_admin_intermittent", "steroid", "admin_dttm",
     "drug-specific per-administration threshold; see steroid_dose_route_rules.csv",
-    as.character(small_cell_threshold),
+    target_drug, as.character(small_cell_threshold),
     if (is.finite(grace_hours)) as.character(grace_hours) else "NOT SPECIFIED", "given"
   ))
 ), use.names = TRUE)

@@ -22,14 +22,6 @@ local_ccw_prepare <- function(long,design) {
    observed_decision_rows=length(pool),imputation_value=fill,winsor_lower=limits[1],winsor_upper=limits[2],
    transformed_center=center,transformed_scale=scale)
  }
- for (v in c("ne_equivalent_log","lactate_log")) {
-  missing <- if(v=="ne_equivalent_log") "ne_missing" else "lactate_missing"
-  if(v %in% names(x)) {
-   observed <- x[[missing]]==0L
-   pool <- x[[v]][decision & observed]
-   x[!observed,(v):=if(length(pool))median(pool) else 0]
-  }
- }
  # Local constants cannot distinguish initiation decisions; omit their terms.
  informative <- function(v)length(unique(x[[v]][decision]))>1L
  baseline <- design$baseline_covariates[vapply(design$baseline_covariates,informative,logical(1))]
@@ -37,7 +29,7 @@ local_ccw_prepare <- function(long,design) {
  prepared <- g6_prepare_data(data=as.data.frame(x),site_col="site",id_col="hospital_block_id",time_col="m",
    event_col="event_m",censor_col="censor_m",initiation_col="init_m",treatment_col=NULL,
    baseline_covariates=baseline,time_varying_covariates=tv,horizon=design$horizon_intervals,lag_initial=0)
- terms <- list(initiation_denominator=c(".time_f",intersect(c("baseline_support_imv","baseline_support_nippv"),baseline),sprintf(".time_f:%s",intersect(c("baseline_support_imv","baseline_support_nippv"),baseline)),baseline,tv,prepared$lag_names),initiation_numerator=".time",
+ terms <- list(initiation_denominator=c(".time",baseline,tv,prepared$lag_names),initiation_numerator=".time",
    censoring_denominator=c(".time",baseline,".trt"),censoring_numerator=".time")
  cfg <- list(tau=tau,horizon=design$horizon_intervals,baseline=baseline,tv=tv,lag_names=prepared$lag_names,
    terms=terms,learners=list(initiation=g6_default_binary_learner(),censoring=g6_default_binary_learner()),

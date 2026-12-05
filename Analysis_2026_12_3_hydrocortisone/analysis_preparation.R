@@ -1,6 +1,6 @@
 # Shared preparation for this standalone dated analysis only.
 prepare_analysis_inputs <- function(data_dir, cohort_dir, treatment_dir, sensitive_dir,
-                               shareable_dir, grace_hours, cutoff_text, max_patients) {
+                               shareable_dir, grace_hours, cutoff_text, max_patients, write_eda_outputs=TRUE) {
   step_hours <- 6L; horizon_days <- 28L
   tau <- as.integer(grace_hours / step_hours)
   M <- as.integer(horizon_days * 24 / step_hours)
@@ -62,11 +62,12 @@ to_interval <- function(hours) {
 message("Building baseline hospital-block cohort and 28-day in-hospital death/hospice outcome...")
 cohort <- as.data.table(read_parquet(cohort_path, as_data_frame = TRUE))
 support_subset <- Sys.getenv("SUPPORT_SUBGROUP", "all")
+if (!support_subset %in% c("all", "imv", "nippv", "high_flow_nc")) stop("Invalid SUPPORT_SUBGROUP")
 if (support_subset != "all") {
- if (!support_subset %in% c("imv","nippv","high_flow_nc")) stop("Invalid SUPPORT_SUBGROUP")
  cohort <- cohort[respiratory_support_category == support_subset]
- if (!nrow(cohort)) stop("Empty support subgroup")
+ if (!nrow(cohort)) stop("Empty respiratory-support subgroup: ", support_subset)
 }
+
 assert_mapped_sites(cohort$source_site_id)
 required_cohort_columns <- c(
   "hospital_block_id", "patient_id", "admission_dttm", "discharge_dttm",
@@ -359,6 +360,15 @@ if (length(missing_steroid)) {
   stop("Qualifying steroid file is missing: ",
        paste(missing_steroid, collapse = ", "))
 }
+target_drug <- "hydrocortisone"
+allowed_drugs <- c("dexamethasone","hydrocortisone","prednisone","methylprednisolone","prednisolone")
+if (!target_drug %in% c("all",allowed_drugs)) stop("Invalid TARGET_STEROID")
+if (!"med_category_clean" %in% names(steroid)) stop("Rebuild 04 with drug-specific metadata")
+if (target_drug != "all" && any(is.na(steroid$med_category_clean) | steroid$med_category_clean != target_drug))
+  stop("04 outputs do not match TARGET_STEROID; use the matching drug treatment folder")
+definition <- fread(file.path(treatment_dir,"steroid_treatment_definition.csv"))
+if (!identical(definition[parameter=="target_drug",value],target_drug))
+  stop("Treatment metadata do not match TARGET_STEROID; rebuild 04")
 steroid[, `:=`(
   hospital_block_id = as.character(hospital_block_id),
   admin_dttm = as.POSIXct(admin_dttm, tz = "UTC")
@@ -829,13 +839,23 @@ sofa_parts <- c(
 long[, sofa_components_observed := rowSums(is.finite(as.matrix(.SD))), .SDcols=sofa_parts]
 long[, nonresp_sofa_proxy := rowSums(.SD), .SDcols = sofa_parts]
 
+# POA-coded disease phenotype proxies; these are not timestamped diagnoses.
+phenotype <- diagnosis[, .(
+ covid_poa=as.integer(any(format=="ICD10CM" & code=="U071")),
+ copd_exacerbation_poa=as.integer(any(format=="ICD10CM" & grepl("^J441",code))),
+ asthma_exacerbation_poa=as.integer(any(format=="ICD10CM" & grepl("^J45.*[12]$",code)))
+),by=hospital_block_id]
+long <- merge(long,phenotype,by="hospital_block_id",all.x=TRUE,sort=FALSE)
+for(v in c("covid_poa","copd_exacerbation_poa","asthma_exacerbation_poa"))long[is.na(get(v)),(v):=0L]
+severity <- add_severity_confounders(long,cohort,data_dir,map_to_selected_blocks,shareable_dir,grace_hours)
+long <- severity$long
 raw_tv <- c(
   "temperature", "wbc", "glucose", "albumin",
-  "nonresp_sofa_proxy"
+  "nonresp_sofa_proxy", severity$variables
 )
 
 plausible_limits <- lapply(setNames(raw_tv,raw_tv),function(v) {
- r <- measurement_rules()[variable==v]; c(r$lower,r$upper)
+ r <- measurement_rules()[variable==v]; if(nrow(r)) c(r$lower,r$upper) else c(-Inf,Inf)
 })
 # Estimate transformations/imputation from untreated decision rows during grace,
 # so post-discharge follow-up does not dominate those choices.
@@ -869,7 +889,7 @@ covariate_qa <- rbindlist(lapply(raw_tv, function(variable) {
   }
   data.table(
     variable = variable,
-    processing_rule = "Chad screening bounds; bounded prior-only carry-forward; no winsorization",
+    processing_rule = "Chad screening bounds; adjacent fallback; no winsorization",
     observed_fraction = observed_fraction,
     observed_fraction_untreated_during_grace = mean(observed[processing_rows]),
     imputation_value = fill,
@@ -892,16 +912,11 @@ write_shareable_csv(
   "matched_lab_categories.csv"
 )
 
-source(file.path(dirname(normalizePath(gsub("~+~", " ", sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value=TRUE)[1]), fixed=TRUE))), "protocol_helpers.R"))
-if (Sys.getenv("SEVERITY_SENSITIVITY", "0") == "1") {
- long <- add_severity_covariates(long, cohort, data_dir, cohort_dir, shareable_dir, tau)
-}
-
 baseline_covariates <- c(
   "age_z", "female", "sex_missing", "baseline_support_imv",
   "baseline_support_nippv", "initial_location_icu", "initial_location_ed",
   "admission_year_z", "admission_season_sin", "admission_season_cos",
-  comorbidity_names
+  comorbidity_names, "covid_poa", "copd_exacerbation_poa", "asthma_exacerbation_poa"
 )
 baseline_covariates <- baseline_covariates[
   vapply(long[, ..baseline_covariates], function(x) uniqueN(x) > 1L, logical(1))
@@ -917,10 +932,6 @@ time_varying_covariates <- time_varying_covariates[
          logical(1))
 ]
 
-if (Sys.getenv("SEVERITY_SENSITIVITY", "0") == "1") {
- time_varying_covariates <- unique(c(time_varying_covariates, "ne_equivalent_log", "vaso_any", "ne_missing", "lactate_log", "lactate_missing"))
-}
-
 if (!length(time_varying_covariates)) {
   stop("No requested time-varying covariates passed availability checks.")
 }
@@ -931,7 +942,7 @@ if (!length(time_varying_covariates)) {
 # variables have already been removed.
 ipcw_terms <- list(
   initiation_denominator = c(
-    ".time_f", sprintf(".time_f:%s", intersect(c("baseline_support_imv","baseline_support_nippv"), baseline_covariates)), baseline_covariates, time_varying_covariates,
+    ".time", baseline_covariates, time_varying_covariates,
     paste0("lag_", time_varying_covariates)
   ),
   initiation_numerator = ".time",
@@ -990,18 +1001,22 @@ stopifnot(
 
 design <- list(
   source = "Hopkins multisite EHR data in CLIF 2.1 format",
-  analysis_version = "Analysis_2026_12_2",
+  analysis_version = "Analysis_2026_12_3_hydrocortisone",
+  confounder_specification = "enhanced_full",
   sf_definition = SF_DEFINITION,
   measurement_processing = "Chad bounds; nearest same-block fallback; no winsorization",
   analysis_unit = "one eligible hospitalization block per patient",
   time_zero = "respiratory-failure start",
-  treatment = "first qualifying systemic glucocorticoid administration",
-  strategy_1 = "initiate qualifying glucocorticoid within grace unless discharged alive untreated by the deadline",
+  treatment = paste("first qualifying given administration:",target_drug),
+  target_drug = target_drug,
+  steroid_washout = "None; December 2 cohort construction",
+  strategy_1 = "initiate qualifying target drug within grace unless discharged alive untreated by the deadline",
   discharge_rule = "untreated_alive_discharge_by_grace_compatible_both_v1",
-  strategy_0 = "do not initiate qualifying glucocorticoid within the grace period; later initiation allowed",
+  strategy_0 = "do not initiate qualifying target drug within the grace period; later initiation allowed",
   outcome = PRIMARY_OUTCOME,
   alive_discharge = "Other alive discharge is event-free, not censoring; subsequent post-discharge death excluded",
   step_hours = step_hours,
+  support_subgroup = support_subset,
   grace_hours = grace_hours,
   tau_intervals = tau,
   horizon_days = horizon_days,
@@ -1024,7 +1039,7 @@ design <- list(
   )
 )
 
-  write_covariate_eda(long, cohort, shareable_dir, tau, step_hours)
+  if(write_eda_outputs) write_covariate_eda(long, cohort, shareable_dir, tau, step_hours)
   write_parquet(as.data.frame(cohort), file.path(sensitive_dir, "pneumonia_ccw_cohort.parquet"))
   write_parquet(as.data.frame(long), file.path(sensitive_dir, "pneumonia_ccw_long.parquet"))
   write_parquet(as.data.frame(crosswalk), file.path(sensitive_dir, "sampled_hospital_block_crosswalk.parquet"))

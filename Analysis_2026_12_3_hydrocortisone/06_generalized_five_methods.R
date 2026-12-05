@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Dedicated five-method library for the November 15, 2026 standalone analysis.
+# Dedicated five-method library for the December 3, 2026 drug-specific standalone analysis.
 # Strategy 1: initiate by grace end; strategy 0: initiation later or never.
 # Site-specific logistic initiation models use untreated grace-period rows.
 # Adherence weights freeze after grace; natural-censoring weights may continue.
@@ -32,7 +32,6 @@ g6_validate_learner <- function(x, name) {
 }
 
 g6_make_formula <- function(response, terms) {
-  if (response == ".A") terms <- terms[!grepl("\\.time", terms)]
   terms <- unique(terms[nzchar(terms)])
   reformulate(if (length(terms)) terms else "1", response = response)
 }

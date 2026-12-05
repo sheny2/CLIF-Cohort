@@ -3,7 +3,7 @@
 suppressPackageStartupMessages({library(data.table);library(arrow)})
 file <- sub("^--file=","",grep("^--file=",commandArgs(FALSE),value=TRUE)[1])
 root <- dirname(dirname(normalizePath(gsub("~+~"," ",file,fixed=TRUE))))
-work <- file.path("/tmp",paste0("clif_nov16_",Sys.getpid()));dir.create(work)
+work <- file.path("/tmp",paste0("clif_dec3_2_",Sys.getpid()));dir.create(work)
 data <- file.path(work,"data");dir.create(data)
 source(file.path(root,"variable_rules.R"))
 stopifnot(identical(screen_measurements(c(0,29,30,37,45,46),"temperature"),c(NA_real_,NA_real_,30,37,45,NA_real_)))
@@ -62,7 +62,13 @@ for(i in seq_len(n)) {
  labs[[i]]<-lab
  assessment[[i]]<-data.table(hospitalization_id=hospital[i],recorded_dttm=t0[i]+hours*3600,assessment_category="gcs_total",numerical_value=sample(10:15,length(hours),TRUE))
 }
-write(rbindlist(vitals),"vitals");write(rbindlist(labs),"labs");write(rbindlist(respiratory),"respiratory_support");write(rbindlist(assessment),"patient_assessments")
+extra_vitals <- rbindlist(lapply(seq_len(n),function(i) data.table(
+ hospitalization_id=hospital[i],recorded_dttm=t0[i]-3600,
+ vital_category=c("resp_rate","heart_rate","sbp"),vital_value=c(15+i%%25,70+i%%40,100+i%%45))))
+write(rbind(rbindlist(vitals),extra_vitals),"vitals");write(rbindlist(labs),"labs");r <- rbindlist(respiratory)
+r[,peep_set:=ifelse(device_category%in%c("imv","nippv"),5+seq_len(.N)%%10,NA_real_)]
+r[,lpm_set:=ifelse(device_category=="high_flow_nc",30+seq_len(.N)%%30,NA_real_)]
+write(r,"respiratory_support");write(rbindlist(assessment),"patient_assessments")
 group <- sample(c("early","late","never"),n,TRUE)
 init <- ifelse(group=="early",runif(n,.5,23),ifelse(group=="late",runif(n,30,150),800))
 med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group="steroid",med_category="hydrocortisone",
@@ -102,8 +108,9 @@ stopifnot(!any(grepl("^(ph|paco2|support_score)(_|$)",names(long))))
 stopifnot(all(is.na(long$sf_ratio[long$spo2>97])))
 estimates <- fread(file.path(result,"aggregate","analysis","five_method_results.csv"))
 stopifnot(nrow(estimates)==5,all(is.finite(as.matrix(estimates[,.(risk_difference,risk_ratio,rmst_difference_days)]))))
+fill<-as.data.table(read_parquet(file.path(result,"sensitive","analysis","adjacent_fill_rows_temperature.parquet")))
 b2<-c[patient_id=="p0002",hospital_block_id]
-stopifnot(is.na(long[hospital_block_id==b2&m==1,temperature]),long[hospital_block_id==b2&m==1,temperature_missing]==1L)
+stopifnot(fill[hospital_block_id==b2&m==1,future],fill[hospital_block_id==b2&m==1,distance_hours]==2)
 b1<-c[patient_id=="p0001",hospital_block_id]
 stopifnot(long[hospital_block_id==b1&m==1,temperature]>=30)
 spec<-fread(file.path(result,"aggregate","analysis","ipcw_model_specification.csv"))
@@ -111,6 +118,16 @@ stopifnot(!any(grepl("support_score|paco2|^ph_|sf_ratio_model|sf_ratio_missing",
  any(grepl("^sf_",spec$term)),all(is.na(long$sf_ratio[long$spo2>97])))
 states<-fread(file.path(eda,"respiratory_support_proportions_full_cohort.csv"))
 stopifnot(all(abs(states[,sum(proportion),by=.(site,hours)]$V1-1)<1e-10))
+# Step 05 trajectories must use the same observed treatment groups as 07.
+split_dir <- file.path(eda,"support_by_treatment")
+split <- fread(file.path(split_dir,"respiratory_support_by_treatment.csv"))
+stopifnot(!any(c("patient_id","hospital_block_id","hospitalization_id")%in%names(split)),
+ all(abs(split[,sum(proportion),by=.(site,treatment_group,hours)]$V1-1)<1e-10))
+split_n <- unique(split[site=="All sites",.(treatment_group,denominator)])
+stopifnot(split_n[treatment_group=="Early treated",denominator]==sum(primary$S<=4),
+ split_n[treatment_group=="Comparison",denominator]==sum(primary$S>4))
+for (window in c(96,672)) for (scope in c("overall","by_site"))
+ stopifnot(file.exists(file.path(eda,"figures","support_by_treatment",paste0("respiratory_support_by_treatment_",scope,"_",window,"h.png"))))
 diag<-readRDS(file.path(result,"sensitive","analysis","weight_diagnostics_patient_level.rds"))
 stopifnot(primary[patient_id=="p0007",early_alive_discharge_untreated],
   !primary[patient_id=="p0008",early_alive_discharge_untreated])
@@ -143,4 +160,19 @@ for(component in diag96$site_components) {
  stopifnot(all(abs(component$raw_W0[,17]-component$raw_W0[,16])<1e-10))
 }
 stopifnot(late96>0)
-cat("PASS: full 01--07 pipeline, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")
+spec <- fread(file.path(result,"aggregate","analysis","ipcw_model_specification.csv"))
+stopifnot(all(c("severity_resp_rate_model","severity_peep_set_model")%in%spec$term))
+design <- readRDS(file.path(result,"sensitive","analysis","analysis_design.rds"))
+stopifnot(identical(design$confounder_specification,"enhanced_full"))
+# Step 08 must accept the new version and produce the sixth method.
+run("08_local_ccw_meta_analysis.R",result)
+stopifnot(nrow(fread(file.path(result,"aggregate","local_ccw_meta","six_method_results.csv")))==6L)
+qual <- as.data.table(read_parquet(file.path(treatment,"qualifying_steroid_administrations.parquet")))
+stopifnot(all(qual$med_category_clean=="hydrocortisone"),all(abs(qual$dose_mg-50)<1e-8),all(qual$med_route_clean=="iv"))
+figures <- list.files(work,pattern="\\.(png|pdf)$",recursive=TRUE,full.names=TRUE)
+stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
+ !any(grepl("plot_treatment_timing|plot_outcome_timing",figures)),
+ !dir.exists(file.path(result,"aggregate","analysis","figures","plots")))
+method_figures <- list.files(file.path(result,"aggregate","analysis","figures"),recursive=TRUE)
+stopifnot(!any(grepl("screened_time_ranges|respiratory_support_",method_figures)))
+cat("PASS: hydrocortisone enhanced 01--08 pipeline, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")

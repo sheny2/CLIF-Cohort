@@ -1,5 +1,6 @@
 # Diagnostics use the exact raw and clipped matrices produced by script 06.
 write_weight_diagnostics <- function(analysis,out,sensitive,step_hours) {
+ figures_dir<-file.path(out,"figures");dir.create(figures_dir,recursive=TRUE,showWarnings=FALSE)
  write <- function(x,f) fwrite(x,file.path(out,f),na="")
  summarize <- function(w) {
   w <- w[is.finite(w)]
@@ -118,7 +119,7 @@ write_weight_diagnostics <- function(analysis,out,sensitive,step_hours) {
  p <- ggplot(lm_probs,aes((bin+.5)/50,patients,fill=factor(early)))+
   geom_col(position="identity",alpha=.5,width=.02)+facet_wrap(~site,scales="free_y")+
   labs(title="Landmark propensity-score distribution",x="Probability of initiation by grace end",y="Patients",fill="Early initiation")+theme_minimal()
- ggsave(file.path(out,"landmark_propensity_distribution.png"),p,width=12,height=7,dpi=160)
+ ggsave(file.path(figures_dir,"landmark_propensity_distribution.png"),p,width=12,height=7,dpi=160)
  write(rbindlist(coefficients,fill=TRUE),"weight_model_coefficients.csv")
  write(rbindlist(fit_checks,fill=TRUE),"weight_model_fit_diagnostics.csv")
  saveRDS(list(config=analysis$config,site_components=analysis$site_components,landmark=landmark),
@@ -127,13 +128,13 @@ write_weight_diagnostics <- function(analysis,out,sensitive,step_hours) {
    geom_line()+facet_wrap(~site,scales="free_y",ncol=2)+geom_vline(xintercept=analysis$config$tau*step_hours/24,linetype=3)+
    labs(title="CCW effective sample size",subtitle="Exact clone risk sets; raw versus clipped weights",
         x="Days since time zero",y="ESS",color="Weight",linetype="Strategy")+theme_minimal()
- ggsave(file.path(out,"ccw_ess_over_time.png"),plot,width=12,height=10,dpi=160)
+ ggsave(file.path(figures_dir,"ccw_ess_over_time.png"),plot,width=12,height=10,dpi=160)
  bins <- rbindlist(lapply(names(analysis$site_components),function(s)fread(file.path(out,paste0("initiation_probability_bins_",s,".csv")))))
  plot <- ggplot(bins,aes((bin+.5)/50,records,fill=factor(early)))+
   geom_col(position="identity",alpha=.5,width=.02)+facet_wrap(~site,scales="free_y")+
   labs(title="Conditional initiation probabilities during grace",subtitle="Untreated decision rows; this is a time-specific probability, not one baseline propensity score",
        x="Predicted initiation probability",y="Decision rows",fill="Observed early initiation")+theme_minimal()
- ggsave(file.path(out,"initiation_probability_distribution.png"),plot,width=12,height=7,dpi=160)
+ ggsave(file.path(figures_dir,"initiation_probability_distribution.png"),plot,width=12,height=7,dpi=160)
  writeLines(c("Raw and clipped summaries use exactly the clone risk sets used for CCW.",
   "ESS across person-intervals is not an independent-patient sample size: use interval-specific ESS.",
   "Weights are clipped at the site/arm 1st and 99th percentiles using the inherited observed-row convention.",

@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 
 # Extract candidate systemic glucocorticoid administrations for the final CLIF
-# pneumonia cohort
+# pneumonia cohort 
 #   clif_medication_admin_intermittent
 #   med_group in "steroid"
 #   med_route_category in c("enteral", "iv")

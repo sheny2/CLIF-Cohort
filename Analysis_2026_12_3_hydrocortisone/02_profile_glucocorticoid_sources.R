@@ -61,7 +61,7 @@ fwrite(actions, file.path(output_dir, "steroid_administration_action_counts.csv"
 checks <- data.table(
   rule = c("source_table", "medication_group", "administration_time", "candidate_routes", "dose_threshold"),
   specified_value = c("clif_medication_admin_intermittent.parquet", "steroid",
-                      "admin_dttm", "enteral;iv", "See 04: drug-specific dose and route rules"),
+                      "admin_dttm", "enteral;iv", "See 04: five drug-specific dose/route rules and TARGET_STEROID"),
   available_or_confirmed = c(TRUE, TRUE, TRUE, any(routes$systemic_candidate), NA))
 fwrite(checks, file.path(output_dir, "confirmed_steroid_source_check.csv"), na = "")
 cat("Observed steroid med_group labels and administration-row counts:\n")

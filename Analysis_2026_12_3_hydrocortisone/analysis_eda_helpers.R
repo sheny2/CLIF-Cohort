@@ -1,6 +1,6 @@
 # Patient-weighted six-hour support summaries and cleaned, pre-imputation EDA.
 write_covariate_eda <- function(long,cohort,out,tau,step_hours) {
- dir.create(file.path(out,"plots"),recursive=TRUE,showWarnings=FALSE)
+ dir.create(file.path(out,"figures"),recursive=TRUE,showWarnings=FALSE)
  write <- function(x,f) fwrite(x,file.path(out,f),na="")
  # Full baseline cohort denominator: explicit death/discharge/admin censoring states.
  g <- cohort[,.(m=seq_len(112L)),by=.(hospital_block_id,site,index_dttm,
@@ -57,7 +57,7 @@ write_covariate_eda <- function(long,cohort,out,tau,step_hours) {
       "One state per patient still alive and within the selected hospital block",
       x="Days since time zero",y="Patient proportion",fill="Support / observation state")+
     theme_minimal(base_size=11)+theme(legend.position="bottom")
-   ggsave(file.path(out,"plots",paste0("respiratory_support_",kind,"_",window,"h.png")),p,width=12,height=10,dpi=160)
+   ggsave(file.path(out,"figures",paste0("respiratory_support_",kind,"_",window,"h.png")),p,width=12,height=10,dpi=160)
   }
  }
  # Consecutive 6-hour states, rather than transitions between every raw chart row.
@@ -89,6 +89,6 @@ write_covariate_eda <- function(long,cohort,out,tau,step_hours) {
    labs(title=paste(v,": screened values over time"),
     subtitle="Before median imputation/winsorization; includes audited adjacent fills; inpatient rows only",
     x="Days since time zero",y="Value: median, 1st–99th percentiles, min/max")+theme_minimal()
-  ggsave(file.path(out,"plots",paste0(v,"_screened_time_ranges.png")),p,width=12,height=7,dpi=160)
+  ggsave(file.path(out,"figures",paste0(v,"_screened_time_ranges.png")),p,width=12,height=7,dpi=160)
  }
 }

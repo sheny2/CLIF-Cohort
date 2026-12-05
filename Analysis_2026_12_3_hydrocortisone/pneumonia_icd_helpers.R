@@ -29,7 +29,7 @@ classify_pneumonia_icd <- function(code, format) {
   icd10 <- format_clean == "ICD10CM"
 
   qualifying_pneumonia <- icd10 & grepl(
-    "^(J(12|13|14|15|16|17|18)[A-Z0-9]*|A37(01|11|81|91)|A481|B250|B440)$", code_clean
+    "^(J(12|13|14|15|16|17|18)[A-Z0-9]*|A37[A-Z0-9]*|A481|B250|B440|U071|B9729|B953|A403)$", code_clean
   )
   influenza_pneumonia <- icd10 & grepl("^J(09|10|11)[A-Z0-9]*$", code_clean)
   excluded_pneumonia <- icd10 & (
