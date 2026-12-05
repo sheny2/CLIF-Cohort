@@ -1068,6 +1068,20 @@ set.seed(selection_seed)
 cohort <- eligible_blocks[, .SD[sample.int(.N, 1L)], by = patient_id]
 setorder(cohort, patient_id, admission_dttm, hospital_block_id)
 
+# Sensitivity is a subset of the same selected blocks, without resampling.
+covid_policy <- tolower(trimws(Sys.getenv("COVID_POLICY", "include")))
+if (!covid_policy %in% c("include", "exclude")) stop("COVID_POLICY must be include or exclude")
+cohort_before_covid <- copy(cohort)
+covid_blocks <- unique(diagnoses_classified[
+  diagnosis_code_format_clean == "ICD10CM" & diagnosis_code_clean == "U071" &
+    poa_present_binary == 1L, hospital_block_id])
+cohort[, covid_poa := as.integer(hospital_block_id %in% covid_blocks)]
+fwrite(cohort[, .(n_patients=.N), by=covid_poa],
+       file.path(output_dir,"covid_poa_cohort_counts_before_exclusion.csv"))
+if (covid_policy == "exclude") cohort <- cohort[covid_poa == 0L]
+if (!nrow(cohort)) stop("No selected patients remain after COVID exclusion")
+
+
 selected_crosswalk <- hospital_block_crosswalk_all[
   hospital_block_id %in% cohort$hospital_block_id
 ]
@@ -1170,6 +1184,8 @@ attrition <- rbindlist(list(
   cbind(data.table(step = "Eligible blocks with mapped hospital site"),
         count_blocks(eligible_blocks$hospital_block_id)),
   cbind(data.table(step = "Final cohort: one randomly selected eligible block per patient"),
+        count_blocks(cohort_before_covid$hospital_block_id)),
+  cbind(data.table(step = paste0("COVID policy: ",covid_policy," (POA ICD-10-CM U07.1)")),
         count_blocks(cohort$hospital_block_id))
 ), use.names = TRUE, fill = TRUE)
 attrition[, excluded_hospital_blocks_from_previous := NA_integer_]
@@ -1273,6 +1289,9 @@ write_parquet_dt(respiratory_eligibility,
 write_parquet_dt(sf_pairs, output_paths[["sf_pairs"]])
 write_parquet_dt(pf_pairs, output_paths[["pf_pairs"]])
 fwrite(attrition, output_paths[["attrition_csv"]], na = "")
+design_summary <- rbind(design_summary, data.table(
+  parameter=c("covid_policy","covid_definition"),
+  value=c(covid_policy,"POA ICD-10-CM U07.1 in the selected hospital block")))
 fwrite(design_summary, output_paths[["design_csv"]], na = "")
 fwrite(icd_definition, output_paths[["icd_definition_csv"]], na = "")
 

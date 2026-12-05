@@ -18,10 +18,28 @@ survival, metafor. Each pipeline execution creates a fresh results/run_*.
 06 is sourced as a method library. This is a single overall hydrocortisone
 analysis; no drug/support subgroup runners are included.
 
+## COVID sensitivity
+
+The default primary run includes patients with COVID-19. To run both primary
+and COVID-excluded sensitivity analyses, with separate complete result folders:
+
+```bash
+bash RUN_SENSITIVITIES.sh
+```
+
+To run only the sensitivity: `COVID_POLICY=exclude bash RUN_PIPELINE_COMMANDS.txt`.
+COVID is defined as POA ICD-10-CM U07.1 in any encounter within the selected
+hospital block, consistent with the enhanced COVID confounder. Non-POA COVID
+codes do not trigger exclusion; no laboratory-confirmed infection is inferred.
+Exclusion happens after the original seeded block selection, without resampling,
+so sensitivity patients are a subset of the primary cohort. All EDA and method
+models are rerun using that subset. Cohort metadata and counts record the policy.
+Run names contain `covid_include` or `covid_exclude`.
+
 ## Treatment, cohort and outcomes
 
 Treatment requires `med_group == steroid`, drug hydrocortisone, IV route,
-MAR action `given`, and exactly 50 mg PER ADMINISTRATION, with recognized mass-unit conversion. It does not require a cumulative daily dose, sustained
+MAR action `given`, and at least 50 mg PER ADMINISTRATION, with recognized mass-unit conversion. It does not require a cumulative daily dose, sustained
 regimen or taper. Early initiation occurs within grace after respiratory-failure
 time zero. The comparison allows later hydrocortisone initiation. Other steroids
 and prior steroid use are allowed and do not count as target treatment/censoring.

@@ -81,14 +81,14 @@ normalize_unit <- function(x) {
   gsub("[^a-z]", "", value)
 }
 
-# Treatment is exactly 50 mg IV hydrocortisone per administration.
+# Treatment is at least 50 mg IV hydrocortisone per administration.
 # Equivalent recognized mass units are converted to mg below.
 target_drug <- "hydrocortisone"
 dose_rules <- data.table(
   med_category_clean = "hydrocortisone",
-  required_dose_mg = 50,
+  minimum_dose_mg = 50,
   eligible_routes = "iv",
-  rationale = "Exactly 50 mg IV per administration"
+  rationale = "At least 50 mg IV per administration"
 )
 fwrite(dose_rules, file.path(output_dir, "steroid_dose_route_rules.csv"), na = "")
 
@@ -109,7 +109,7 @@ administrations[, dose_mg := fcase(
   default = NA_real_
 )]
 administrations[dose_rules, on = "med_category_clean", `:=`(
-  required_dose_mg = i.required_dose_mg,
+  minimum_dose_mg = i.minimum_dose_mg,
   eligible_routes = i.eligible_routes
 )]
 administrations[, route_eligible_for_drug := mapply(
@@ -121,11 +121,11 @@ administrations[, route_eligible_for_drug := mapply(
 administrations[, qualification_reason := fcase(
   !med_group_clean %in% "steroid", "not_steroid_med_group",
   !mar_action_clean %in% "given", "administration_not_given_or_unknown",
-  is.na(required_dose_mg), "med_category_not_in_definition",
+  is.na(minimum_dose_mg), "med_category_not_in_definition",
   is.na(med_dose_numeric) | med_dose_numeric <= 0, "missing_or_nonpositive_dose",
   is.na(dose_mg), "unsupported_or_missing_dose_unit",
   !route_eligible_for_drug, "route_not_eligible_for_drug",
-  abs(dose_mg - required_dose_mg) > 1e-8, "dose_not_50_mg",
+  dose_mg < minimum_dose_mg, "dose_below_drug_threshold",
   default = "qualifying_treatment_administration"
 )]
 administrations[, qualifies_as_treatment := as.integer(

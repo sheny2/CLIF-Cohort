@@ -27,7 +27,8 @@ write(data.table(patient_id=patient,hospitalization_id=hospital,admission_dttm=t
 dx <- data.table(hospitalization_id=hospital,diagnosis_code="J18.9",diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)
 chronic <- data.table(hospitalization_id=hospital,diagnosis_code=sample(c("J44","E1165","D80","C78","C90","I50","N18","I10"),n,TRUE),
  diagnosis_code_format="ICD10CM",diagnosis_primary=FALSE,poa_present=TRUE)
-write(rbind(dx,chronic),"hospital_diagnosis")
+covid <- copy(dx[1:2]); covid[,diagnosis_code:="U07.1"]; covid[2,poa_present:=FALSE]
+write(rbind(dx,chronic,covid),"hospital_diagnosis")
 write(data.table(patient_id=patient,start_dttm=t0-3600,code_status_category="full"),"code_status")
 write(data.table(hospitalization_id=hospital,admin_dttm=t0-3600,med_category="norepinephrine",med_dose=0,
  med_dose_unit="mcg/kg/min",mar_action_category="stopped"),"medication_admin_continuous")
@@ -76,7 +77,7 @@ med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group=
 med[7,mar_action_category:="not_given"]
 med[8,admin_dttm:=t0[8]+6*3600]
 write(med,"medication_admin_intermittent")
-Sys.setenv(TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
+Sys.setenv(COVID_POLICY="include",TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
  log <- file.path(work,paste0(substr(script,1,2),".log"))
  status<-system2(file.path(R.home("bin"),"Rscript"),c(shQuote(file.path(root,script)),vapply(args,shQuote,character(1))),stdout=log,stderr=log)
@@ -86,6 +87,15 @@ cohort<-file.path(work,"cohort");profile<-file.path(work,"profile");candidate<-f
 run("01_build_adult_pneumonia_cohort.R",c(data,cohort))
 c<-as.data.table(read_parquet(file.path(cohort,"adult_pneumonia_cohort.parquet")))
 stopifnot(!"p0005"%in%c$patient_id,nrow(c)==n-1)
+stopifnot(c[patient_id=="p0001",covid_poa]==1L,c[patient_id=="p0002",covid_poa]==0L)
+Sys.setenv(COVID_POLICY="exclude")
+exclude_cohort <- file.path(work,"cohort_covid_excluded")
+run("01_build_adult_pneumonia_cohort.R",c(data,exclude_cohort))
+ce <- as.data.table(read_parquet(file.path(exclude_cohort,"adult_pneumonia_cohort.parquet")))
+stopifnot(setequal(ce$hospital_block_id,c[patient_id!="p0001",hospital_block_id]),
+          all(ce$covid_poa==0L),nrow(ce)==nrow(c)-1L)
+Sys.setenv(COVID_POLICY="include")
+
 design01 <- fread(file.path(cohort,"adult_pneumonia_cohort_design.csv"))
 stopifnot(as.numeric(design01[parameter=="hfno_spo2_max",value])==97)
 run("02_profile_glucocorticoid_sources.R",c(data,profile))
@@ -168,7 +178,7 @@ stopifnot(identical(design$confounder_specification,"enhanced_full"))
 run("08_local_ccw_meta_analysis.R",result)
 stopifnot(nrow(fread(file.path(result,"aggregate","local_ccw_meta","six_method_results.csv")))==6L)
 qual <- as.data.table(read_parquet(file.path(treatment,"qualifying_steroid_administrations.parquet")))
-stopifnot(all(qual$med_category_clean=="hydrocortisone"),all(abs(qual$dose_mg-50)<1e-8),all(qual$med_route_clean=="iv"))
+stopifnot(all(qual$med_category_clean=="hydrocortisone"),all(qual$dose_mg>=50),all(qual$med_route_clean=="iv"))
 figures <- list.files(work,pattern="\\.(png|pdf)$",recursive=TRUE,full.names=TRUE)
 stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
  !any(grepl("plot_treatment_timing|plot_outcome_timing",figures)),

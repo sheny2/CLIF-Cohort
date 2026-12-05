@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# December 2 cohort; IV hydrocortisone exactly 50 mg with full enhanced confounders.
+# December 2 cohort; IV hydrocortisone >=50 mg with full enhanced confounders.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 export CLIF_DATA_DIR="${CLIF_DATA_DIR:-/projects/emulate_icu/rclif_2_1}"
+export COVID_POLICY="${COVID_POLICY:-include}"
+case "$COVID_POLICY" in include|exclude) ;; *) echo "COVID_POLICY must be include or exclude" >&2; exit 1;; esac
 export R_DATATABLE_NUM_THREADS=1
 export TREATMENT_GRACE_HOURS="${TREATMENT_GRACE_HOURS:-24}"
 export CLIF_DATA_CUTOFF_DATE="${CLIF_DATA_CUTOFF_DATE:-2026-10-31}"
 export HOSPITAL_BLOCK_GAP_HOURS=6 COHORT_SELECTION_SEED=2026 PNEUMONIA_CASE_DEFINITION=poa_any
 export CLIF_SITE_ID=hopkins_unspecified SUMMARY_SMALL_CELL_THRESHOLD=1 SUPPORT_SUBGROUP=all
-export RUN_ROOT="$ROOT/results/run_$(date +%Y%m%d_%H%M%S)_$$_grace${TREATMENT_GRACE_HOURS}h"
+export RUN_ROOT="$ROOT/results/run_$(date +%Y%m%d_%H%M%S)_$$_grace${TREATMENT_GRACE_HOURS}h_covid_${COVID_POLICY}"
 export COHORT_OUTPUT_DIR="$RUN_ROOT/sensitive/cohort"
 export STEROID_CANDIDATE_DIR="$RUN_ROOT/sensitive/steroid_candidates"
 mkdir -p "$RUN_ROOT/logs"

@@ -1002,6 +1002,7 @@ stopifnot(
 design <- list(
   source = "Hopkins multisite EHR data in CLIF 2.1 format",
   analysis_version = "Analysis_2026_12_3_hydrocortisone",
+  covid_policy = fread(file.path(cohort_dir,"adult_pneumonia_cohort_design.csv"))[parameter=="covid_policy",value],
   confounder_specification = "enhanced_full",
   sf_definition = SF_DEFINITION,
   measurement_processing = "Chad bounds; nearest same-block fallback; no winsorization",
