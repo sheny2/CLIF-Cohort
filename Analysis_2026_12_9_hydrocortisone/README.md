@@ -7,7 +7,7 @@ folders are unchanged. No real results are bundled with this code.
 ## Run on the Hopkins server
 
 ```bash
-cd /projects/emulate_icu/CLIF-Cohort/Analysis_12_9_hydrocortisone
+cd /projects/emulate_icu/CLIF-Cohort/Analysis_2026_12_9_hydrocortisone
 bash RUN_PIPELINE_COMMANDS.txt
 ```
 

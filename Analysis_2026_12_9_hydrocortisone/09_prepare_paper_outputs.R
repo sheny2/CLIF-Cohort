@@ -16,7 +16,7 @@ unlink(file.path(out,"COMPLETE.txt"))
 unlink(file.path(out,c("table3_nco_calibration.csv","table3_nco_calibration.tex","nco_results_for_manuscript.txt")))
 cohort <- as.data.table(read_parquet(file.path(inp,"pneumonia_ccw_cohort.parquet")))
 design <- readRDS(file.path(inp,"analysis_design.rds"))
-if(!identical(design$analysis_version,"Analysis_12_9_hydrocortisone")) stop("Use December 9 prepared data")
+if(!identical(design$analysis_version,"Analysis_2026_12_9_hydrocortisone")) stop("Use December 9 prepared data")
 long <- as.data.table(read_parquet(file.path(inp,"pneumonia_ccw_long.parquet")))
 baseline <- long[m==1]
 extra <- setdiff(names(baseline),names(cohort))

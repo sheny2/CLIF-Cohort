@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# December 2 cohort; IV hydrocortisone >=50 mg with original December 2 confounders.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+export CLIF_DATA_DIR="${CLIF_DATA_DIR:-/projects/emulate_icu/rclif_2_1}"
+export COVID_POLICY="${COVID_POLICY:-include}"
+case "$COVID_POLICY" in include|exclude) ;; *) echo "COVID_POLICY must be include or exclude" >&2; exit 1;; esac
+export R_DATATABLE_NUM_THREADS=1
+export TREATMENT_GRACE_HOURS="${TREATMENT_GRACE_HOURS:-24}"
+export CLIF_DATA_CUTOFF_DATE="${CLIF_DATA_CUTOFF_DATE:-2026-10-31}"
+export HOSPITAL_BLOCK_GAP_HOURS=6 COHORT_SELECTION_SEED=2026 PNEUMONIA_CASE_DEFINITION=poa_any
+export CLIF_SITE_ID=hopkins_unspecified SUMMARY_SMALL_CELL_THRESHOLD=1 SUPPORT_SUBGROUP=all
+export RUN_ROOT="${RUN_ROOT:-$ROOT/results/run_$(date +%Y%m%d_%H%M%S)_$$_grace${TREATMENT_GRACE_HOURS}h_covid_${COVID_POLICY}}"
+if [[ -e "$RUN_ROOT" ]]; then echo "RUN_ROOT already exists; use a fresh directory" >&2; exit 2; fi
+export COHORT_OUTPUT_DIR="$RUN_ROOT/sensitive/cohort"
+export STEROID_CANDIDATE_DIR="$RUN_ROOT/sensitive/steroid_candidates"
+mkdir -p "$RUN_ROOT/logs"
+Rscript 01_build_adult_pneumonia_cohort.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$PNEUMONIA_CASE_DEFINITION" "$HOSPITAL_BLOCK_GAP_HOURS" "$COHORT_SELECTION_SEED" "$CLIF_SITE_ID" 2>&1 | tee "$RUN_ROOT/logs/01.log"
+Rscript 02_profile_glucocorticoid_sources.R "$CLIF_DATA_DIR" "$RUN_ROOT/sensitive/source_profile" 2>&1 | tee "$RUN_ROOT/logs/02.log"
+Rscript 03_extract_candidate_steroid_administrations.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_CANDIDATE_DIR" 2>&1 | tee "$RUN_ROOT/logs/03.log"
+export TARGET_STEROID=hydrocortisone SUPPORT_SUBGROUP=all
+export STEROID_TREATMENT_DIR="$RUN_ROOT/sensitive/steroid_treatment"
+Rscript 04_define_steroid_treatment.R "$STEROID_CANDIDATE_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$TREATMENT_GRACE_HOURS" 2>&1 | tee "$RUN_ROOT/logs/04.log"
+Rscript 05_cohort_summary_eda.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$RUN_ROOT/aggregate/eda" 1 "$CLIF_DATA_CUTOFF_DATE" "$RUN_ROOT/sensitive/eda_preparation" 2>&1 | tee "$RUN_ROOT/logs/05.log"
+Rscript 07_prepare_and_run_five_methods.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$RUN_ROOT" "$CLIF_DATA_CUTOFF_DATE" 2>&1 | tee "$RUN_ROOT/logs/07.log"
+Rscript 08_local_ccw_meta_analysis.R "$RUN_ROOT" 2>&1 | tee "$RUN_ROOT/logs/08.log"
+Rscript 09_prepare_paper_outputs.R "$RUN_ROOT" "$COHORT_OUTPUT_DIR" 2>&1 | tee "$RUN_ROOT/logs/09_paper.log"
+Rscript -e 'args <- commandArgs(TRUE); root <- args[1]; out <- args[2]; files <- list.files(root, pattern="[.](R|sh|txt)$", full.names=TRUE, recursive=TRUE); files <- files[!grepl("/results/",files)]; write.csv(data.frame(file=substring(files,nchar(root)+2L),md5=unname(tools::md5sum(files))), file.path(out,"code_fingerprints.csv"),row.names=FALSE); writeLines(capture.output(sessionInfo()),file.path(out,"sessionInfo.txt"))' "$ROOT" "$RUN_ROOT/aggregate/paper"
+echo "Complete: $RUN_ROOT"
