@@ -1,0 +1,47 @@
+Validation completed locally on 2026-12-09 (America/New_York).
+
+Implemented scope
+- Standalone December 9 hydrocortisone 01--08 pipeline.
+- >=50 mg IV per given administration, configurable grace (24 hours default).
+- Paper tables/text/figures and historical ICU NCO EDA/bias sensitivity.
+- Original December 3 analysis folders and real results not modified.
+
+Passed checks
+- All 35 R files parsed and both shell runners passed bash syntax checks.
+- Synthetic integration: 01--08, 24/96-hour strategy checks, COVID include/exclude,
+  outcome agreement, treatment routes/actions/doses, later initiation, early alive
+  discharge, weight-freezing, NCO and paper exports.
+- Eight focused test scripts: adjacent measurement filling, early alive discharge,
+  hospital blocks, local meta-analysis, outcome, prior ICU NCO, S/F pairing,
+  and steroid actions/dose/units/routes.
+- Cohort-rules fixture: pneumonia codes, HFNO criteria, pressor/lactate boundaries,
+  historical code status and prior-only measurement selection.
+- Actual single-command shell runner completed with synthetic CLIF source files,
+  including main paper outputs, unverified-coverage NCO analysis, refreshed paper
+  outputs, code fingerprints and R session information.
+- Empty supported-history subset completed with an unavailable calibration status.
+- NCO unit tests checked index-connected transfer exclusion, historical ICU dates,
+  an ICU entry within the year despite an older hospital admission, missing ADT,
+  invalid dates, left truncation, conflicting encounter IDs and sparse controls.
+- Paired-calibration covariance was checked against hand-calculable contributions;
+  lambda=0 working SE agrees with the primary CCW working SE.
+- Publication baseline counts reconcile; exact pooled/federated differences were
+  zero in the synthetic run.
+- Plot-label test confirms subtitles, captions and tags are removed. Representative
+  method, NCO-comparison and cohort-flow figures were visually inspected.
+- All 44 PNG figures from the single-command synthetic run had complete, valid
+  PNG checksums/image streams and corresponding vector PDF exports.
+- Changed-folder whitespace check passed.
+
+Clinical run remains outstanding
+The source /projects/emulate_icu/rclif_2_1 is not mounted on this computer.
+The screenshot establishes filenames, not access to the patient records.
+No clinical cohort counts, effect estimates or calibrated findings are claimed.
+Synthetic outputs live only in /tmp/clif_dec9_* and are not bundled here.
+
+Interpretation
+One prior-ICU NCO is used for an explicit log-scale bias-equivalence sensitivity,
+not a fitted multiple-NCO mixture or identified COCA correction. Date-bound support
+is not proof of complete capture. Working intervals preserve primary/NCO and
+clone covariance while fixing nuisance models and clipping cutoffs. Inspect
+convergence, overlap, balance, ESS and source coverage in the real run.
