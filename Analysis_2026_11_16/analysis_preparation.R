@@ -1,4 +1,3 @@
-# Shared preparation for this standalone dated analysis only.
 prepare_analysis_inputs <- function(data_dir, cohort_dir, treatment_dir, sensitive_dir,
                                shareable_dir, grace_hours, cutoff_text, max_patients) {
   step_hours <- 6L; horizon_days <- 28L
@@ -200,7 +199,7 @@ diagnosis <- diagnosis[
 ]
 diagnosis <- map_to_selected_blocks(diagnosis)
 
-# Claims-based proxies for the chronic conditions listed in the screenshot.
+# ICD-based proxies for the chronic conditions listed in the proposal.
 diagnosis[, chronic_lung := as.integer(
   (format == "ICD10CM" & grepl("^J(4[0-7]|6[0-7])", code)) |
     (format == "ICD9CM" & grepl("^(49[0-6]|50[0-5])", code))
