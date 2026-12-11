@@ -386,6 +386,8 @@ cohort[, `:=`(
   ),
   baseline_support_imv = as.integer(respiratory_support_category == "imv"),
   baseline_support_nippv = as.integer(respiratory_support_category %chin% c("nippv", "cpap")),
+  #Do you need to add high flow here?
+  baseline_support_hfnc = as.integer(respiratory_support_cattegory %chin% c("hfnc", "high_flow_nasal_cannula", "high flow nc"),
   admission_year_z = (as.integer(format(index_dttm, "%Y")) - 2021) / 5,
   admission_season_sin = sin(2 * pi * as.integer(format(index_dttm, "%m")) / 12),
   admission_season_cos = cos(2 * pi * as.integer(format(index_dttm, "%m")) / 12)
