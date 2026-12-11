@@ -208,35 +208,96 @@ diagnosis <- diagnosis[
 ]
 diagnosis <- map_to_selected_blocks(diagnosis)
 
-# Claims-based proxies for the chronic conditions listed in the screenshot.
-diagnosis[, chronic_lung := as.integer(
-  (format == "ICD10CM" & grepl("^J(4[0-7]|6[0-7])", code)) |
-    (format == "ICD9CM" & grepl("^(49[0-6]|50[0-5])", code))
-)]
-diagnosis[, uncontrolled_diabetes := as.integer(
-  (format == "ICD10CM" & grepl("^E(08|09|10|11|13)(1|65)", code)) |
-    (format == "ICD9CM" & grepl("^250[0-9][23]$", code))
-)]
-diagnosis[, immunosuppressed := as.integer(
-  (format == "ICD10CM" & grepl("^(D8[0-4]|B20|Z94|Z796)", code)) |
-    (format == "ICD9CM" & grepl("^(042|279|V42|V5865)", code))
-)]
-diagnosis[, metastatic_solid_tumor := as.integer(
+# User-supplied AHRQ v2027-1-based mappings with the requested custom definitions.
+# Immunosuppression uses the supplied AHRQ QI v6.0 IMMUNID list.
+diagnosis[, chronic_lung := as.integer(fcoalesce(
+  (format == "ICD10CM" & grepl("^(J(4[0-7]|6[0-7])|I27[0-9]|I28[0-9])", code)) |
+    (format == "ICD9CM" & grepl("^(49[0-6]|50[0-5])", code)), FALSE
+))]
+
+icd10_pattern <- paste0(
+  "^(",
+  "E08(0[01]|1[01]|9)|",
+  "E09(0[01]|1[01]|9)|",
+  "E10(1[01]|9)|",
+  "E11(0[01]|1[01]|9|A)|",
+  "E13(0[01]|1[01]|9)|",
+  "O24(0(1[1239]|[23])|1(1[1239]|[23])|3(1[1239]|[23])|4[123](0|4|5|9)|8(1[1239]|[23])|9(1[1239]|[23]))",
+  ")$"
+)
+diagnosis[, uncontrolled_diabetes := as.integer(fcoalesce(
+  (format == "ICD10CM" & grepl(icd10_pattern, code)) |
+    (format == "ICD9CM" & grepl("^250[0-9][23]$", code)), FALSE
+))]
+
+immunid_codes <- c(
+  "B20", "B59", "C802", "C888", "C9440", "C9441", "C9442", "C946",
+  "D4622", "D471", "D479", "D47Z1",
+  "I1311", "I132", "K912", "M359", "N185", "N186",
+  "T8600", "T8601", "T8602", "T8603", "T8609", "T8610",
+  "D47Z9", "D6109", "D61810", "D61811", "D61818",
+  "D700", "D701", "D702", "D704", "D708", "D709", "D71", "D720", "D72810",
+  "T8611", "T8612", "T8613", "T8619",
+  "T8620", "T8621", "T8622", "T8623", "T86290", "T86298",
+  "T8630", "T8631", "T8632", "T8633",
+  "D72818", "D72819", "D7381", "D7581", "D761", "D762", "D763",
+  "D800", "D801", "D802", "D803", "D804", "D805", "D806",
+  "T8639", "T8640", "T8641", "T8642", "T8643", "T8649", "T865",
+  "T86810", "T86811", "T86812", "T86818", "T86819", "T86830", "T86831",
+  "D807", "D808", "D809",
+  "D810", "D811", "D812", "D814", "D816", "D817", "D8189", "D819",
+  "D820", "D821", "D822",
+  "T86832", "T86838", "T86839",
+  "T86850", "T86851", "T86852", "T86858", "T86859",
+  "T86890", "T86891", "T86892", "T86898", "T86899", "T8690",
+  "D823", "D824", "D828", "D829",
+  "D830", "D831", "D832", "D838", "D839",
+  "D840", "D841", "D848", "D849", "D893",
+  "T8691", "T8692", "T8693", "T8699",
+  "Z4821", "Z4822", "Z4823", "Z4824", "Z48280", "Z48290", "Z48298",
+  "Z4901", "Z4902", "Z4931",
+  "D89810", "D89811", "D89812", "D89813", "D8982", "D8989", "D899",
+  "E40", "E41", "E42", "E43", "I120",
+  "Z940", "Z941", "Z942", "Z943", "Z944",
+  "Z9481", "Z9482", "Z9483", "Z9484", "Z9489", "Z992"
+)
+diagnosis[, immunosuppressed_dx := as.integer(fcoalesce(
+  (format == "ICD10CM" & code %in% immunid_codes) |
+    (format == "ICD9CM" & grepl("^(042|279|V42|V5865)", code)), FALSE
+))]
+diagnosis[, immunosuppressed := immunosuppressed_dx]
+
+diagnosis[, metastatic_solid_tumor := as.integer(fcoalesce(
   (format == "ICD10CM" & grepl("^C(7[7-9]|80)", code)) |
-    (format == "ICD9CM" & grepl("^19[6-9]", code))
-)]
-diagnosis[, hematologic_malignancy := as.integer(
-  (format == "ICD10CM" & grepl("^(C8[1-9]|C9[0-6]|D4[5-7])", code)) |
-    (format == "ICD9CM" & grepl("^(20[0-8]|2387)", code))
-)]
-diagnosis[, heart_failure := as.integer(
-  (format == "ICD10CM" & grepl("^I50", code)) |
-    (format == "ICD9CM" & grepl("^428", code))
-)]
-diagnosis[, chronic_kidney_disease := as.integer(
-  (format == "ICD10CM" & grepl("^N18", code)) |
-    (format == "ICD9CM" & grepl("^585", code))
-)]
+    (format == "ICD9CM" & grepl("^19[6-9]", code)), FALSE
+))]
+diagnosis[, hematologic_malignancy := as.integer(fcoalesce(
+  (format == "ICD10CM" & grepl("^(C8[1-9]|C9[0-6]|D47Z9)", code)) |
+    (format == "ICD9CM" & grepl("^(20[0-8]|2387)", code)), FALSE
+))]
+hf_icd10_codes <- c(
+  "I0981", "I110", "I130", "I132", "I501",
+  "I5020", "I5021", "I5022", "I5023",
+  "I5030", "I5031", "I5032", "I5033",
+  "I5040", "I5041", "I5042", "I5043",
+  "I50810", "I50811", "I50812", "I50813", "I50814",
+  "I5082", "I5083", "I5084", "I5089", "I509", "I5181",
+  "I97130", "I97131", "O29121", "O29122", "O29123", "O29129",
+  "R570", "Z95811", "Z95812"
+)
+diagnosis[, heart_failure := as.integer(fcoalesce(
+  (format == "ICD10CM" & code %in% hf_icd10_codes) |
+    (format == "ICD9CM" & grepl("^428", code)), FALSE
+))]
+ckd_elixhauser_icd10 <- c(
+  "I120", "I1311", "I132", "N184", "N185", "N186",
+  "Z4901", "Z4902", "Z4931", "Z4932",
+  "Z9115", "Z91151", "Z91158", "Z940", "Z992"
+)
+diagnosis[, chronic_kidney_disease := as.integer(fcoalesce(
+  (format == "ICD10CM" & (grepl("^N(18|19)", code) | code %in% ckd_elixhauser_icd10)) |
+    (format == "ICD9CM" & grepl("^585", code)), FALSE
+))]
 
 comorbidities <- diagnosis[
   ,
