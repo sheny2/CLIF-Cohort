@@ -1,7 +1,7 @@
 # December 9 hydrocortisone target-trial emulation
 
 Standalone copy of the current hydrocortisone 01–08 pipeline, with paper outputs
-and prior-year ICU admission as a historical negative control. Older analysis
+and prior-year IMV admission as a historical negative control. Older analysis
 folders are unchanged. No real results are bundled with this code.
 
 ## Run on the Hopkins server
@@ -14,7 +14,8 @@ bash RUN_PIPELINE_COMMANDS.txt
 Each execution creates a fresh `results/run_*` folder. Source files are read only.
 Packages: arrow, data.table, dplyr, ggplot2, survival, metafor.
 Default source: `/projects/emulate_icu/rclif_2_1`, including historical
-`clif_hospitalization.parquet` and `clif_adt.parquet` shown in the supplied screenshot.
+`clif_hospitalization.parquet` and historical `clif_respiratory_support.parquet`.
+Expanded hospitalization records alone cannot establish prior IMV history.
 Defaults inherited from the previous analysis: **24-hour grace, six-hour intervals,
 28-day horizon, administrative cutoff 2026-10-31, COVID included, no steroid washout,
 full enhanced candidate confounders, and 1st/99th-percentile weight clipping**.
@@ -58,7 +59,7 @@ date. `bash RUN_SENSITIVITIES.sh` runs both COVID policies. A user-specified
 | 07 | FED-CCW, aligned pooled CCW, landmark IPW, IPCW without cloning, unweighted observed groups; diagnostics and working intervals |
 | 08 | Independent site CCW, REML/Hartung–Knapp meta-analysis and six-method comparisons |
 | 09 paper | Publication tables, factual cohort/results text and plots |
-| NCO/09 | Prior-year ICU EDA, weighted association, paired bias calibration and sensitivity |
+| NCO/09 | Prior-year IMV EDA, weighted association, paired bias calibration and sensitivity |
 
 The runner writes main paper outputs after 08, runs NCO, then refreshes paper
 outputs to include NCO. If NCO fails, main outputs remain and the runner exits with
@@ -117,11 +118,11 @@ not only index hospitalizations. Defaults use the same CLIF source directory.
 Optional settings:
 
 ```bash
-# Only set a date independently verified for BOTH hospitalization and ADT capture:
+# Only set a date independently verified for BOTH hospitalization and respiratory-support capture:
 export NCO_COVERAGE_START_DATE=YYYY-MM-DD
 # Optional alternate full historical sources:
 export NCO_HOSPITALIZATION_PATH=/path/to/clif_hospitalization.parquet
-export NCO_ADT_PATH=/path/to/clif_adt.parquet
+export NCO_RESPIRATORY_PATH=/path/to/clif_respiratory_support.parquet
 ```
 
 Without a verified start, the observed source-wide date spans define a supported
@@ -134,7 +135,7 @@ multiple-NCO mixture. No calibrated RD/RMST is inferred from an RR correction.
 ## Validation
 
 ```bash
-Rscript tests/test_prior_icu_nco.R
+Rscript tests/test_prior_imv_nco.R
 Rscript tests/test_steroid_actions.R
 Rscript tests/test_pipeline.R
 ```

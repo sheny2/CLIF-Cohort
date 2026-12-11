@@ -1,21 +1,19 @@
-# Historical ICU outcome, with completed index-independent hospitalization blocks.
+# Historical IMV outcome, with completed index-independent hospitalization blocks.
 # Data capture is within this extract; absence is never evidence of outside-system absence.
-build_prior_icu_nco <- function(cohort, crosswalk, hospitalization, adt,
+build_prior_imv_nco <- function(cohort, crosswalk, hospitalization, respiratory,
                                 coverage_start, coverage_end) {
   c <- data.table::copy(data.table::as.data.table(cohort))
   h <- data.table::copy(data.table::as.data.table(hospitalization))
-  a <- data.table::copy(data.table::as.data.table(adt))
+  a <- data.table::copy(data.table::as.data.table(respiratory))
   cw <- data.table::as.data.table(crosswalk)
   stopifnot(!anyDuplicated(c$patient_id), !anyDuplicated(c$hospital_block_id))
   for (v in c("patient_id", "hospitalization_id")) h[, (v) := as.character(get(v))]
   for (v in c("admission_dttm", "discharge_dttm")) h[, (v) := as.POSIXct(get(v), tz="UTC")]
   a[, hospitalization_id := as.character(hospitalization_id)]
-  a[, in_dttm := as.POSIXct(in_dttm, tz="UTC")]
-  if (!"out_dttm" %in% names(a)) a[, out_dttm := as.POSIXct(NA, tz="UTC")]
-  a[, out_dttm := as.POSIXct(out_dttm, tz="UTC")]
-  a[, location := tolower(trimws(as.character(location_category)))]
-  # Unmapped codes are audited, never silently interpreted as ICU.
-  a[, location := sub("^intensive care unit$", "icu", location)]
+  a[, recorded_dttm := as.POSIXct(recorded_dttm, tz="UTC")]
+  a[, device := gsub("[^a-z0-9]+","_",tolower(trimws(as.character(device_category))))]
+  known <- c("imv","nippv","cpap","high_flow_nc","nasal_cannula","face_mask","trach_collar","room_air")
+  a[, recognized_device := !is.na(device) & device %in% known]
   conflicts <- h[, .(versions=data.table::uniqueN(paste(patient_id,admission_dttm,discharge_dttm))), by=hospitalization_id][versions>1L]
   if (nrow(conflicts)) stop("Conflicting historical hospitalization IDs")
   h <- unique(h, by="hospitalization_id")
@@ -35,29 +33,29 @@ build_prior_icu_nco <- function(cohort, crosswalk, hospitalization, adt,
   linked <- merge(blocks[,.(hospitalization_id,history_block_id,admission_dttm,discharge_dttm)],
                   history[,.(history_block_id,hospital_block_id,window_start,window_end)],by="history_block_id",allow.cartesian=TRUE)
   records <- merge(linked,a,by="hospitalization_id",all.x=TRUE,allow.cartesian=TRUE)
-  records[, valid_time := !is.na(in_dttm) & in_dttm>=admission_dttm & in_dttm<discharge_dttm &
-             (is.na(out_dttm)|out_dttm>in_dttm)]
-  records[, qualifying_icu := valid_time & location=="icu" &
-             in_dttm>=window_start & in_dttm<window_end]
-  hits <- unique(records[qualifying_icu %in% TRUE,.(hospital_block_id,history_block_id,in_dttm)])
-  counts <- hits[,.(prior_icu_blocks=data.table::uniqueN(history_block_id),last_icu_entry=max(in_dttm)),by=hospital_block_id]
+  records[, valid_time := !is.na(recorded_dttm) & recorded_dttm>=admission_dttm & recorded_dttm<discharge_dttm]
+  records[, qualifying_imv := valid_time & device=="imv" &
+             recorded_dttm>=window_start & recorded_dttm<window_end]
+  hits <- unique(records[qualifying_imv %in% TRUE,.(hospital_block_id,history_block_id,recorded_dttm)])
+  counts <- if(nrow(hits)) hits[,.(prior_imv_blocks=data.table::uniqueN(history_block_id),last_imv_record=max(recorded_dttm)),by=hospital_block_id] else
+    data.table::data.table(hospital_block_id=character(),prior_imv_blocks=integer(),last_imv_record=as.POSIXct(character(),tz="UTC"))
   c <- merge(c,counts,by="hospital_block_id",all.x=TRUE,sort=FALSE)
-  c[is.na(prior_icu_blocks),prior_icu_blocks:=0L]
-  # Missing ADT or ambiguous historical dates make an observed negative unknown.
-  uncertain <- unique(records[!valid_time | is.na(location) | location %in% c("","unknown","unspecified"),hospital_block_id])
+  c[is.na(prior_imv_blocks),prior_imv_blocks:=0L]
+  # Missing respiratory history or ambiguous historical dates make an observed negative unknown.
+  uncertain <- unique(records[!valid_time | is.na(recognized_device) | !recognized_device,hospital_block_id])
   if (nrow(bad_h)) {
     uncertain_h <- merge(bad_h,c[,.(patient_id,hospital_block_id,window_start,window_end)],by="patient_id",allow.cartesian=TRUE)
     uncertain <- union(uncertain,uncertain_h[is.na(admission_dttm)|
       (admission_dttm<window_end & (is.na(discharge_dttm)|discharge_dttm>=window_start)),hospital_block_id])
   }
   c[, history_uncertain := hospital_block_id %in% uncertain]
-  c[, prior_icu := as.integer(prior_icu_blocks>0L)]
-  c[prior_icu==0L & history_uncertain,prior_icu:=NA_integer_]
-  c[, nco_eligible := full_source_window & !is.na(prior_icu)]
-  c[, days_since_last_icu := as.numeric(difftime(window_end,last_icu_entry,units="days"))]
-  list(cohort=c,icu_entries=hits,history=history,
-       mapping=a[,.(rows=.N),by=location],
-       audit=data.table::data.table(measure=c("historical_hospitalization_rows","historical_adt_rows","invalid_hospitalization_dates","index_connected_blocks_excluded"),
+  c[, prior_imv := as.integer(prior_imv_blocks>0L)]
+  c[prior_imv==0L & history_uncertain,prior_imv:=NA_integer_]
+  c[, nco_eligible := full_source_window & !is.na(prior_imv)]
+  c[, days_since_last_imv := as.numeric(difftime(window_end,last_imv_record,units="days"))]
+  list(cohort=c,imv_records=hits,history=history,
+       mapping=a[,.(rows=.N),by=.(device,recognized_device)],
+       audit=data.table::data.table(measure=c("historical_hospitalization_rows","historical_respiratory_rows","invalid_hospitalization_dates","index_connected_blocks_excluded"),
                                    value=c(nrow(h),nrow(a),nrow(bad_h),length(index_blocks))))
 }
 

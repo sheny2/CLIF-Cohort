@@ -1,29 +1,36 @@
-# Prior-year ICU negative control
+# Prior-year IMV negative control
 
 ```bash
-Rscript NCO/09_prior_icu_nco.R /path/to/results/run_* /projects/emulate_icu/rclif_2_1
+Rscript NCO/09_prior_imv_nco.R /path/to/results/run_* /projects/emulate_icu/rclif_2_1
 ```
 
-The NCO is a recorded ICU entry in [index block admission -365 days, index block
+The NCO is at least one recorded IMV observation in [index block admission -365 days, index block
 admission), within a distinct completed hospitalization block. Using admission
-rather than respiratory-failure time zero excludes ICU care earlier in the index
+rather than respiratory-failure time zero excludes IMV earlier in the index
 admission. Encounters connected by <=6-hour gaps are merged before excluding the
 index block, so connected transfers never become prior stays. A hospital admission
-may predate the year if ICU entry falls within it.
+may predate the year if an IMV record falls within it.
 
-ICU requires ADT location ICU (case-insensitive, also literal intensive care unit)
-and entry time within the corresponding hospitalization. Other categories are
-audited, not guessed. Missing/ambiguous ADT or invalid historical dates make
-observed negatives unknown. Known ICU positives remain positive.
+IMV requires `clif_respiratory_support.device_category == "imv"`
+(case-insensitive), with `recorded_dttm` inside its corresponding hospitalization.
+NIPPV, CPAP, HFNO and conventional oxygen do not count as IMV. Known non-IMV
+categories support recorded negatives; missing respiratory records, unknown/other
+devices or invalid historical dates make observed negatives unknown. Known IMV
+positives remain positive despite other ambiguous records. A negative means no
+IMV recorded in the available history, not proof of continuous surveillance.
 
-Default coverage uses the intersection of source-wide hospitalization and ADT
+Historical respiratory-support data must cover prior encounters, not just index
+hospitalizations. An expanded hospitalization table alone is insufficient.
+Use `NCO_RESPIRATORY_PATH` for an alternate full historical respiratory table.
+
+Default coverage uses the intersection of source-wide hospitalization and respiratory-support
 observed date spans, excluding unsupported one-year windows. Observed spans do
 not establish complete capture. NCO_COVERAGE_START_DATE optionally specifies an
 independently verified capture start for both tables. These are within-system
-recorded admissions; outside-system care cannot be ascertained.
+recorded IMV histories; outside-system care cannot be ascertained.
 
-EDA exports availability and missingness by hospital/group, prior ICU prevalence,
-recurrent blocks containing ICU, recency, and weighted historical prevalence ratios
+EDA exports availability and missingness by hospital/group, prior IMV prevalence,
+recurrent blocks containing IMV, recency, and weighted historical prevalence ratios
 through grace using raw and clipped weights. Final-grace clipped clone risk sets
 supply the primary NCO association. This conditions on survival/adherence, so
 selection as well as confounding can generate an association.
@@ -31,9 +38,9 @@ selection as well as confounding can generate an association.
 For the same history-supported patient subset, with original nuisance fits and
 truncation cutoffs unchanged:
 
-    log(RR_calibrated) = log(RR_primary) - lambda * log(PR_prior_ICU)
+    log(RR_calibrated) = log(RR_primary) - lambda * log(PR_prior_IMV)
 
-Lambda=1 assumes equality of primary log-RR bias and the historical ICU log-PR
+Lambda=1 assumes equality of primary log-RR bias and the historical IMV log-PR
 association. Lambda=0 is uncalibrated; 0.5, 1.5 and 2 explore other transport
 magnitudes. This is an assumption-dependent bias sensitivity analysis, not COCA
 identification, a fitted empirical null or MNN mixture calibration. A past outcome

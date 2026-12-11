@@ -166,14 +166,20 @@ description <- c(sprintf("Analysis: %s; COVID policy: %s.",design$analysis_versi
   "These lines are a factual drafting aid, not a causal efficacy conclusion. Baseline physiology may include inherited adjacent future fills, documented in the analysis audits.")
 writeLines(description,file.path(out,"cohort_description_and_results.txt"))
 nco_path <- file.path(run,"aggregate","NCO","calibrated_vs_uncalibrated.csv")
-if(file.exists(nco_path)) {
+nco_config <- file.path(run,"aggregate","NCO","nco_run_configuration.csv")
+nco_is_imv <- FALSE
+if(file.exists(nco_config)) {
+ config <- fread(nco_config)
+ nco_is_imv <- any(config$parameter=="nco_endpoint" & config$value=="prior_year_imv")
+}
+if(file.exists(nco_path) && file.exists(file.path(run,"aggregate","NCO","COMPLETE.txt")) && nco_is_imv) {
   nco <- fread(nco_path);write(nco,"table3_nco_calibration.csv")
   text <- if("lambda" %in% names(nco)) {
     z <- nco[lambda==1];u <- nco[lambda==0]
     display_nco <- nco[lambda %in% c(0,1),.(Analysis=method,Patients=eligible_patients,
       `RR (95% working interval)`=paste0(fmt(risk_ratio,3)," (",fmt(lower,3),", ",fmt(upper,3),")"))]
-    write_tex(display_nco,"table3_nco_calibration.tex","Primary RR before and after exploratory prior-ICU bias calibration in the same history-supported subset.")
-    sprintf("In the same %d history-supported patients, uncalibrated RR %.3f (%.3f to %.3f); prior-ICU bias-calibrated RR %.3f (%.3f to %.3f), assuming lambda=1. %s. This is an exploratory bias-transport sensitivity analysis.",z$eligible_patients,u$risk_ratio,u$lower,u$upper,z$risk_ratio,z$lower,z$upper,z$coverage_basis)
+    write_tex(display_nco,"table3_nco_calibration.tex","Primary RR before and after exploratory prior-IMV bias calibration in the same history-supported subset.")
+    sprintf("In the same %d history-supported patients, uncalibrated RR %.3f (%.3f to %.3f); prior-IMV bias-calibrated RR %.3f (%.3f to %.3f), assuming lambda=1. %s. This is an exploratory bias-transport sensitivity analysis.",z$eligible_patients,u$risk_ratio,u$lower,u$upper,z$risk_ratio,z$lower,z$upper,z$coverage_basis)
   } else paste(nco$status,collapse="; ")
   writeLines(text,file.path(out,"nco_results_for_manuscript.txt"))
 }

@@ -45,3 +45,13 @@ not a fitted multiple-NCO mixture or identified COCA correction. Date-bound supp
 is not proof of complete capture. Working intervals preserve primary/NCO and
 clone covariance while fixing nuisance models and clipping cutoffs. Inspect
 convergence, overlap, balance, ESS and source coverage in the real run.
+
+2026-12-11 NCO replacement
+- Prior-year ICU admission replaced with prior-year recorded IMV in a separate
+  completed hospitalization block; index-connected transfers remain excluded.
+- Historical respiratory-support table replaces ADT as the NCO measurement source.
+- Passed focused tests for timing/window boundaries, device mapping, CPAP/NIPPV
+  exclusion, missing history, connected transfers, sparse cells and paired variance.
+- Passed full synthetic 01--08/24h/96h/NCO/paper-output integration after replacement.
+- Main cohort, treatment, confounder and 01--08 estimators unchanged.
+- Actual historical respiratory coverage and IMV prevalence require server data.
