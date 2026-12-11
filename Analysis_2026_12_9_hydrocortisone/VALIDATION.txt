@@ -55,3 +55,14 @@ convergence, overlap, balance, ESS and source coverage in the real run.
 - Passed full synthetic 01--08/24h/96h/NCO/paper-output integration after replacement.
 - Main cohort, treatment, confounder and 01--08 estimators unchanged.
 - Actual historical respiratory coverage and IMV prevalence require server data.
+
+2026-12-11 NCO replacement: previous systemic corticosteroid administration
+- Replaced prior IMV with any positive given IV/enteral/IM dose of the listed
+  systemic corticosteroids during a distinct hospitalization in the preceding year.
+- Historical intermittent MAR replaces respiratory support as the NCO source.
+- Retained chronology, index-connected block exclusion, coverage/unknown flags,
+  sparse-event checks and paired working-variance calibration.
+- Focused classification/history/calibration tests passed, including low doses,
+  excluded routes/fludrocortisone, missing MAR and discharge-time administration.
+- Full synthetic integration passed: 01--08, 24/96h, NCO and paper exports.
+- Actual historical MAR availability and NCO prevalence require server execution.

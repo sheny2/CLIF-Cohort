@@ -1,19 +1,36 @@
-# Historical IMV outcome, with completed index-independent hospitalization blocks.
+# Historical systemic exposure: any positive given dose, without a treatment-dose threshold.
+classify_prior_systemic_steroids <- function(a) {
+ a <- data.table::copy(data.table::as.data.table(a))
+ clean <- function(x) tolower(trimws(as.character(x)))
+ a[, `:=`(drug=clean(med_category),route=clean(med_route_category),action=clean(mar_action_category),dose=suppressWarnings(as.numeric(med_dose)))]
+ drugs <- c("hydrocortisone","methylprednisolone","dexamethasone","prednisone","prednisolone","betamethasone")
+ if(!"med_group" %in% names(a)) a[,med_group:=NA_character_]
+ a[, systemic_steroid := FALSE]
+ candidate <- a$drug %in% drugs
+ unknown_drug <- (!a$drug %in% c(drugs,"fludrocortisone") & clean(a$med_group) %in% "steroid") | ((is.na(a$drug)|a$drug=="") & is.na(a$med_group))
+ a[unknown_drug,systemic_steroid:=NA]
+ a[candidate,systemic_steroid:=NA]
+ a[candidate & action %in% "not_given",systemic_steroid:=FALSE]
+ a[candidate & is.finite(dose) & dose<=0,systemic_steroid:=FALSE]
+ a[(candidate | unknown_drug) & route %in% c("inhaled","topical","ophthalmic","otic","intra_articular","intraarticular","nasal","intranasal","rectal"),systemic_steroid:=FALSE]
+ a[candidate & action %in% "given" & route %in% c("iv","enteral","im") & is.finite(dose) & dose>0,systemic_steroid:=TRUE]
+ a
+}
+
+# Historical systemic corticosteroid outcome, with completed index-independent hospitalization blocks.
 # Data capture is within this extract; absence is never evidence of outside-system absence.
-build_prior_imv_nco <- function(cohort, crosswalk, hospitalization, respiratory,
+build_prior_steroid_nco <- function(cohort, crosswalk, hospitalization, medication,
                                 coverage_start, coverage_end) {
   c <- data.table::copy(data.table::as.data.table(cohort))
   h <- data.table::copy(data.table::as.data.table(hospitalization))
-  a <- data.table::copy(data.table::as.data.table(respiratory))
+  a <- data.table::copy(data.table::as.data.table(medication))
   cw <- data.table::as.data.table(crosswalk)
   stopifnot(!anyDuplicated(c$patient_id), !anyDuplicated(c$hospital_block_id))
   for (v in c("patient_id", "hospitalization_id")) h[, (v) := as.character(get(v))]
   for (v in c("admission_dttm", "discharge_dttm")) h[, (v) := as.POSIXct(get(v), tz="UTC")]
   a[, hospitalization_id := as.character(hospitalization_id)]
-  a[, recorded_dttm := as.POSIXct(recorded_dttm, tz="UTC")]
-  a[, device := gsub("[^a-z0-9]+","_",tolower(trimws(as.character(device_category))))]
-  known <- c("imv","nippv","cpap","high_flow_nc","nasal_cannula","face_mask","trach_collar","room_air")
-  a[, recognized_device := !is.na(device) & device %in% known]
+  a[, admin_dttm := as.POSIXct(admin_dttm, tz="UTC")]
+  a <- classify_prior_systemic_steroids(a)
   conflicts <- h[, .(versions=data.table::uniqueN(paste(patient_id,admission_dttm,discharge_dttm))), by=hospitalization_id][versions>1L]
   if (nrow(conflicts)) stop("Conflicting historical hospitalization IDs")
   h <- unique(h, by="hospitalization_id")
@@ -33,29 +50,29 @@ build_prior_imv_nco <- function(cohort, crosswalk, hospitalization, respiratory,
   linked <- merge(blocks[,.(hospitalization_id,history_block_id,admission_dttm,discharge_dttm)],
                   history[,.(history_block_id,hospital_block_id,window_start,window_end)],by="history_block_id",allow.cartesian=TRUE)
   records <- merge(linked,a,by="hospitalization_id",all.x=TRUE,allow.cartesian=TRUE)
-  records[, valid_time := !is.na(recorded_dttm) & recorded_dttm>=admission_dttm & recorded_dttm<discharge_dttm]
-  records[, qualifying_imv := valid_time & device=="imv" &
-             recorded_dttm>=window_start & recorded_dttm<window_end]
-  hits <- unique(records[qualifying_imv %in% TRUE,.(hospital_block_id,history_block_id,recorded_dttm)])
-  counts <- if(nrow(hits)) hits[,.(prior_imv_blocks=data.table::uniqueN(history_block_id),last_imv_record=max(recorded_dttm)),by=hospital_block_id] else
-    data.table::data.table(hospital_block_id=character(),prior_imv_blocks=integer(),last_imv_record=as.POSIXct(character(),tz="UTC"))
+  records[, valid_time := !is.na(admin_dttm) & admin_dttm>=admission_dttm & admin_dttm<=discharge_dttm]
+  records[, qualifying_steroid := valid_time & systemic_steroid %in% TRUE &
+             admin_dttm>=window_start & admin_dttm<window_end]
+  hits <- unique(records[qualifying_steroid %in% TRUE,.(hospital_block_id,history_block_id,admin_dttm)])
+  counts <- if(nrow(hits)) hits[,.(prior_steroid_blocks=data.table::uniqueN(history_block_id),last_steroid_administration=max(admin_dttm)),by=hospital_block_id] else
+    data.table::data.table(hospital_block_id=character(),prior_steroid_blocks=integer(),last_steroid_administration=as.POSIXct(character(),tz="UTC"))
   c <- merge(c,counts,by="hospital_block_id",all.x=TRUE,sort=FALSE)
-  c[is.na(prior_imv_blocks),prior_imv_blocks:=0L]
-  # Missing respiratory history or ambiguous historical dates make an observed negative unknown.
-  uncertain <- unique(records[!valid_time | is.na(recognized_device) | !recognized_device,hospital_block_id])
+  c[is.na(prior_steroid_blocks),prior_steroid_blocks:=0L]
+  # Missing medication history or ambiguous historical dates make an observed negative unknown.
+  uncertain <- unique(records[!valid_time | is.na(systemic_steroid),hospital_block_id])
   if (nrow(bad_h)) {
     uncertain_h <- merge(bad_h,c[,.(patient_id,hospital_block_id,window_start,window_end)],by="patient_id",allow.cartesian=TRUE)
     uncertain <- union(uncertain,uncertain_h[is.na(admission_dttm)|
       (admission_dttm<window_end & (is.na(discharge_dttm)|discharge_dttm>=window_start)),hospital_block_id])
   }
   c[, history_uncertain := hospital_block_id %in% uncertain]
-  c[, prior_imv := as.integer(prior_imv_blocks>0L)]
-  c[prior_imv==0L & history_uncertain,prior_imv:=NA_integer_]
-  c[, nco_eligible := full_source_window & !is.na(prior_imv)]
-  c[, days_since_last_imv := as.numeric(difftime(window_end,last_imv_record,units="days"))]
-  list(cohort=c,imv_records=hits,history=history,
-       mapping=a[,.(rows=.N),by=.(device,recognized_device)],
-       audit=data.table::data.table(measure=c("historical_hospitalization_rows","historical_respiratory_rows","invalid_hospitalization_dates","index_connected_blocks_excluded"),
+  c[, prior_steroid := as.integer(prior_steroid_blocks>0L)]
+  c[prior_steroid==0L & history_uncertain,prior_steroid:=NA_integer_]
+  c[, nco_eligible := full_source_window & !is.na(prior_steroid)]
+  c[, days_since_last_steroid := as.numeric(difftime(window_end,last_steroid_administration,units="days"))]
+  list(cohort=c,steroid_administrations=hits,history=history,
+       mapping=a[,.(rows=.N),by=.(drug,route,action,systemic_steroid)],
+       audit=data.table::data.table(measure=c("historical_hospitalization_rows","historical_medication_rows","invalid_hospitalization_dates","index_connected_blocks_excluded"),
                                    value=c(nrow(h),nrow(a),nrow(bad_h),length(index_blocks))))
 }
 

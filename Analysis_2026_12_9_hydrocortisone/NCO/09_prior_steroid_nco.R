@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Usage: Rscript NCO/09_prior_imv_nco.R RUN_ROOT [CLIF_DATA_DIR]
+# Usage: Rscript NCO/09_prior_steroid_nco.R RUN_ROOT [CLIF_DATA_DIR]
 suppressPackageStartupMessages({library(arrow);library(data.table);library(dplyr);library(ggplot2)})
 setDTthreads(1L)
 args <- commandArgs(TRUE)
@@ -9,7 +9,7 @@ for(f in c("06_generalized_five_methods.R","hospital_block_helpers.R","paper_plo
 if(!length(args)) stop("Supply a completed RUN_ROOT")
 run <- normalizePath(args[1]); data_dir <- if(length(args)>1) args[2] else Sys.getenv("CLIF_DATA_DIR","/projects/emulate_icu/rclif_2_1")
 hp <- Sys.getenv("NCO_HOSPITALIZATION_PATH",file.path(data_dir,"clif_hospitalization.parquet"))
-ap <- Sys.getenv("NCO_RESPIRATORY_PATH",file.path(data_dir,"clif_respiratory_support.parquet"))
+ap <- Sys.getenv("NCO_MEDICATION_PATH",file.path(data_dir,"clif_medication_admin_intermittent.parquet"))
 out <- file.path(run,"aggregate","NCO"); sensitive <- file.path(run,"sensitive","NCO")
 figures <- file.path(out,"figures")
 for(p in c(out,sensitive,figures)) dir.create(p,recursive=TRUE,showWarnings=FALSE)
@@ -27,63 +27,63 @@ cohort <- as.data.table(read_parquet(file.path(inp,"pneumonia_ccw_cohort.parquet
 cw <- as.data.table(read_parquet(file.path(inp,"sampled_hospital_block_crosswalk.parquet")))
 design <- readRDS(file.path(inp,"analysis_design.rds"))
 if(!identical(design$analysis_version,"Analysis_2026_12_9_hydrocortisone")) stop("Use a December 9 run")
-if(!file.exists(hp)||!file.exists(ap)) stop("Historical hospitalization and respiratory-support sources are required")
+if(!file.exists(hp)||!file.exists(ap)) stop("Historical hospitalization and medication-administration sources are required")
 hds <- open_dataset(hp); ads <- open_dataset(ap)
 hc <- c("patient_id","hospitalization_id","admission_dttm","discharge_dttm")
-ac <- c("hospitalization_id","recorded_dttm","device_category")
+ac <- c("hospitalization_id","admin_dttm","med_category","med_route_category","mar_action_category","med_dose")
 if(!all(hc %in% hds$schema$names)||!all(ac %in% ads$schema$names)) stop("Historical CLIF source lacks required columns")
 # Source-wide date spans, before filtering to cohort patients. File modification
 # dates and each patient's first observed encounter do not establish coverage.
 hspan <- hds |> summarise(first=min(admission_dttm,na.rm=TRUE),last=max(discharge_dttm,na.rm=TRUE)) |> collect()
-aspan <- ads |> summarise(first=min(recorded_dttm,na.rm=TRUE),last=max(recorded_dttm,na.rm=TRUE)) |> collect()
+aspan <- ads |> summarise(first=min(admin_dttm,na.rm=TRUE),last=max(admin_dttm,na.rm=TRUE)) |> collect()
 observed_start <- max(as.POSIXct(hspan$first,tz="UTC"),as.POSIXct(aspan$first,tz="UTC"))
 observed_end <- min(as.POSIXct(hspan$last,tz="UTC"),as.POSIXct(aspan$last,tz="UTC"))
 verified_text <- Sys.getenv("NCO_COVERAGE_START_DATE","")
 verified <- nzchar(verified_text)
 coverage_start <- if(verified) as.POSIXct(paste0(as.Date(verified_text)," 00:00:00"),tz="UTC") else observed_start
 if(!is.finite(as.numeric(coverage_start))||!is.finite(as.numeric(observed_end))) stop("Invalid history coverage dates")
-coverage_label <- if(verified) "User-verified start for hospitalization and respiratory-support capture; within-system only" else "Empirical extract date bounds; capture completeness unverified"
-write(data.table(source=c("hospitalization","respiratory_support","NCO window support"),
+coverage_label <- if(verified) "User-verified start for hospitalization and medication-administration capture; within-system only" else "Empirical extract date bounds; capture completeness unverified"
+write(data.table(source=c("hospitalization","medication_admin_intermittent","NCO window support"),
   first=c(as.character(hspan$first),as.character(aspan$first),as.character(coverage_start)),
   last=c(as.character(hspan$last),as.character(aspan$last),as.character(observed_end)),
   coverage_basis=coverage_label),"source_date_coverage.csv")
 ids <- as.character(cohort$patient_id)
 hosp <- hds |> filter(.data$patient_id %in% ids) |> select(all_of(hc)) |> collect() |> as.data.table()
 hids <- as.character(hosp$hospitalization_id)
-respiratory <- ads |> filter(.data$hospitalization_id %in% hids) |> select(all_of(ac)) |> collect() |> as.data.table()
-history <- build_prior_imv_nco(cohort,cw,hosp,respiratory,coverage_start,observed_end)
+medication <- ads |> filter(.data$hospitalization_id %in% hids) |> select(all_of(c(ac,intersect("med_group",ads$schema$names)))) |> collect() |> as.data.table()
+history <- build_prior_steroid_nco(cohort,cw,hosp,medication,coverage_start,observed_end)
 c <- history$cohort
-write(history$audit,"history_linkage_audit.csv");write(history$mapping,"respiratory_device_mapping.csv")
-write_parquet(c,file.path(sensitive,"prior_imv_cohort.parquet"))
-write_parquet(history$imv_records,file.path(sensitive,"prior_imv_entries.parquet"))
+write(history$audit,"history_linkage_audit.csv");write(history$mapping,"historical_steroid_administration_mapping.csv")
+write_parquet(c,file.path(sensitive,"prior_steroid_cohort.parquet"))
+write_parquet(history$steroid_administrations,file.path(sensitive,"prior_steroid_entries.parquet"))
 write_parquet(history$history,file.path(sensitive,"historical_blocks.parquet"))
 c[, observed_group := ifelse(A_tau==1,"Early hydrocortisone","Later or no hydrocortisone")]
 availability <- c[,.(patients=.N,full_source_window=sum(full_source_window),
-  unknown_history=sum(is.na(prior_imv)),observed_prior_imv=sum(prior_imv==1,na.rm=TRUE),
+  unknown_history=sum(is.na(prior_steroid)),observed_prior_steroid=sum(prior_steroid==1,na.rm=TRUE),
   calibration_eligible=sum(nco_eligible)),by=.(site,observed_group)]
 availability[,coverage_basis:=coverage_label];write(availability,"nco_availability_by_site_and_group.csv")
 eda <- rbindlist(lapply(c("all_recorded","full_source_window"),function(scope) {
-  z <- if(scope=="full_source_window") c[nco_eligible==TRUE] else c[!is.na(prior_imv)]
-  z[,.(scope=scope,patients=.N,prior_imv=sum(prior_imv),prevalence=mean(prior_imv),
-        recurrent_imv=sum(prior_imv_blocks>=2)),by=.(site,observed_group)]
+  z <- if(scope=="full_source_window") c[nco_eligible==TRUE] else c[!is.na(prior_steroid)]
+  z[,.(scope=scope,patients=.N,prior_steroid=sum(prior_steroid),prevalence=mean(prior_steroid),
+        recurrent_steroid=sum(prior_steroid_blocks>=2)),by=.(site,observed_group)]
 }))
 write(eda,"nco_prevalence_by_site_and_group.csv")
-recency <- c[nco_eligible & prior_imv==1,.(patients=.N),by=.(site,observed_group,
-  recency=cut(days_since_last_imv,c(0,30,90,180,365),include.lowest=TRUE,right=TRUE))]
+recency <- c[nco_eligible & prior_steroid==1,.(patients=.N),by=.(site,observed_group,
+  recency=cut(days_since_last_steroid,c(0,30,90,180,365),include.lowest=TRUE,right=TRUE))]
 write(recency,"nco_recency_counts.csv")
 p <- ggplot(eda[scope=="full_source_window"],aes(site,100*prevalence,fill=observed_group))+
-  geom_col(position="dodge")+theme_minimal()+labs(title="Prior-year invasive mechanical ventilation",x="Hospital",y="Recorded prevalence (%)",fill="Observed group")
+  geom_col(position="dodge")+theme_minimal()+labs(title="Prior-year systemic corticosteroid administration",x="Hospital",y="Recorded prevalence (%)",fill="Observed group")
 ggsave(file.path(figures,"nco_prevalence.png"),p,width=10,height=6,dpi=220)
 if(nrow(recency)) {
   p <- ggplot(recency,aes(recency,patients,fill=observed_group))+geom_col(position="dodge")+
-    facet_wrap(~site)+theme_minimal()+labs(title="Time since prior invasive mechanical ventilation",x="Days before index admission",y="Patients",fill="Observed group")
+    facet_wrap(~site)+theme_minimal()+labs(title="Time since prior systemic corticosteroid administration",x="Days before index admission",y="Patients",fill="Observed group")
   ggsave(file.path(figures,"nco_recency.png"),p,width=11,height=7,dpi=220)
 }
 saved <- readRDS(file.path(inp,"weight_diagnostics_patient_level.rds"));cfg <- saved$config
 long <- as.data.frame(read_parquet(file.path(inp,"pneumonia_ccw_long.parquet")))
 prepared <- g6_prepare_data(long,"site","hospital_block_id","m","event_m","censor_m","init_m",NULL,cfg$baseline,cfg$tv,cfg$horizon,cfg$lag_initial)$data
 map <- unique(as.data.table(prepared)[,.(uid=as.character(.uid),hospital_block_id=as.character(.id))])
-map <- merge(map,c[,.(hospital_block_id,prior_imv,nco_eligible)],by="hospital_block_id")
+map <- merge(map,c[,.(hospital_block_id,prior_steroid,nco_eligible)],by="hospital_block_id")
 components <- saved$site_components
 if(!all(unlist(lapply(components,`[[`,"uid")) %in% map$uid)) stop("Saved component IDs do not match NCO cohort")
 # Retain the original nuisance fits, common numerator and clipping cutoffs;
@@ -103,13 +103,13 @@ arms <- rbindlist(lapply(restricted,function(x) {
 }))
 minimum <- as.integer(Sys.getenv("NCO_MIN_CELL_N","10"))
 if(!is.finite(minimum)||minimum<2L) stop("NCO_MIN_CELL_N must be at least 2")
-write(data.table(parameter=c("nco_endpoint","minimum_cell_count","grace_intervals","source_hospitalization","source_respiratory"),
-  value=c("prior_year_imv",as.character(minimum),as.character(cfg$tau),hp,ap)),"nco_run_configuration.csv")
+write(data.table(parameter=c("nco_endpoint","minimum_cell_count","grace_intervals","source_hospitalization","source_medication"),
+  value=c("prior_year_systemic_steroid",as.character(minimum),as.character(cfg$tau),hp,ap)),"nco_run_configuration.csv")
 contrasts <- list();final <- NULL
 for(m in seq_len(cfg$tau)) for(version in c("raw","clipped")) {
   w1 <- unlist(lapply(restricted,function(x)(if(version=="raw")x$raw_W1[,m] else x$W1[,m])*x$R1[,m]),use.names=FALSE)
   w0 <- unlist(lapply(restricted,function(x)(if(version=="raw")x$raw_W0[,m] else x$W0[,m])*x$R0[,m]),use.names=FALSE)
-  z <- nco_contrast(arms$prior_imv,w1,w0,minimum)
+  z <- nco_contrast(arms$prior_steroid,w1,w0,minimum)
   contrasts[[length(contrasts)+1L]] <- cbind(data.table(interval=m,hours=m*design$step_hours,version=version),z$summary)
   if(m==cfg$tau && version=="clipped") final <- z
 }
@@ -127,7 +127,7 @@ write(data.table(population=c("Full primary cohort","NCO history-supported subse
 if("lambda" %in% names(comparison)) {
   p <- ggplot(comparison[lambda %in% c(0,1)],aes(risk_ratio,method))+
     geom_vline(xintercept=1,linetype=3)+geom_errorbar(aes(xmin=lower,xmax=upper),orientation="y",width=.12)+
-    geom_point(size=2.8)+scale_x_log10()+theme_minimal()+labs(title="Prior-IMV bias calibration",x="Risk ratio with 95% working interval",y=NULL)
+    geom_point(size=2.8)+scale_x_log10()+theme_minimal()+labs(title="Prior-systemic-steroid bias calibration",x="Risk ratio with 95% working interval",y=NULL)
   ggsave(file.path(figures,"calibrated_vs_uncalibrated.png"),p,width=9,height=4,dpi=240)
   p <- ggplot(comparison,aes(lambda,risk_ratio))+geom_hline(yintercept=1,linetype=3)+
     geom_ribbon(aes(ymin=lower,ymax=upper),alpha=.15)+geom_line()+geom_point()+theme_minimal()+
@@ -138,14 +138,14 @@ plotdata <- contrasts[is.finite(prevalence_ratio)]
 if(nrow(plotdata)) {
   p <- ggplot(plotdata,aes(hours,prevalence_ratio,color=version))+geom_hline(yintercept=1,linetype=3)+
     geom_errorbar(aes(ymin=pr_lower,ymax=pr_upper),width=.3)+geom_line()+geom_point()+theme_minimal()+
-    labs(title="Weighted prior-IMV association during grace",x="Hours since time zero",y="Historical prevalence ratio",color="Weights")
+    labs(title="Weighted prior-systemic-steroid association during grace",x="Hours since time zero",y="Historical prevalence ratio",color="Weights")
   ggsave(file.path(figures,"nco_weighted_association.png"),p,width=9,height=5,dpi=220)
 }
 saveRDS(list(primary_fit=fit,patient_contributions=arms,final_nco=final,comparison=comparison),file.path(sensitive,"paired_calibration.rds"))
-writeLines(c("NCO: at least one IMV record in [index block admission -365 days, index block admission), in a distinct completed hospitalization block.",
-  "Merge hospital encounters with <=6-hour gaps; exclude every index-connected block. Hospital admission need not begin within the year if IMV record does.",
-  "Prior IMV requires device_category imv (case-insensitive) with a recorded time inside a distinct prior hospitalization and the prior-year window. NIPPV and CPAP do not count. Other/unknown devices are audited, not guessed.",
-  "Known IMV positives remain positive with other ambiguous records; uncertain observed negatives are missing. Missing source coverage is not coded as no prior IMV.",
+writeLines(c("NCO: at least one systemic corticosteroid administration in [index block admission -365 days, index block admission), in a distinct completed hospitalization block.",
+  "Merge hospital encounters with <=6-hour gaps; exclude every index-connected block. Hospital admission need not begin within the year if steroid administration does.",
+  "Systemic corticosteroids: hydrocortisone, methylprednisolone, dexamethasone, prednisone, prednisolone or betamethasone; given IV, enteral or IM; any positive dose. Fludrocortisone and local routes do not count. Missing administration details are audited.",
+  "Known prior-steroid positives remain positive with other ambiguous records; uncertain observed negatives are missing. Missing source coverage is not coded as no prior systemic corticosteroid.",
   paste("Coverage:",coverage_label),
   "Default date support is the intersection of source-wide observed date spans; this avoids known left truncation but does not verify complete capture or outside-system utilization.",
   "Observed-group EDA is descriptive. NCO weights use original clone risk sets at the final grace interval; these condition on survival/adherence and can introduce selection associations.",

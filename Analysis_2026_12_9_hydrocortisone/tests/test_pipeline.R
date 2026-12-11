@@ -77,7 +77,7 @@ med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group=
 med[7,mar_action_category:="not_given"]
 med[8,admin_dttm:=t0[8]+6*3600]
 write(med,"medication_admin_intermittent")
-# Full historical hospitalization + ADT fixture, with deterministic prior IMV.
+# Full historical hospitalization + ADT fixture, with deterministic prior systemic corticosteroid.
 old_h <- as.data.table(read_parquet(file.path(data,"clif_hospitalization.parquet")))
 old_a <- as.data.table(read_parquet(file.path(data,"clif_adt.parquet")))
 prior_h <- copy(old_h)
@@ -91,12 +91,12 @@ anchor_h <- copy(old_h[1]);anchor_h[,`:=`(patient_id="source_anchor",hospitaliza
 anchor_a <- anchor_h[,.(hospitalization_id,hospital_id,in_dttm=admission_dttm,out_dttm=discharge_dttm,location_category="ward")]
 write(rbind(old_h,prior_h,anchor_h),"hospitalization")
 write(rbind(old_a,prior_a,anchor_a),"adt")
-old_r <- as.data.table(read_parquet(file.path(data,"clif_respiratory_support.parquet")))
-prior_r <- prior_h[,.(hospitalization_id,recorded_dttm=admission_dttm,
- device_category=rep(c("imv","room air"),length.out=.N),fio2_set=.4)]
-anchor_r <- anchor_h[,.(hospitalization_id,recorded_dttm=admission_dttm,device_category="room air",fio2_set=.21)]
-write(rbindlist(list(old_r,prior_r,anchor_r),fill=TRUE),"respiratory_support")
-
+old_m <- as.data.table(read_parquet(file.path(data,"clif_medication_admin_intermittent.parquet")))
+prior_m <- prior_h[,.(hospitalization_id,admin_dttm=admission_dttm,
+ med_category=rep(c("prednisone","cefazolin"),length.out=.N),med_group=rep(c("steroid","antibiotic"),length.out=.N),
+ med_route_category="enteral",mar_action_category="given",med_dose=2,med_dose_unit="mg")]
+anchor_m <- anchor_h[,.(hospitalization_id,admin_dttm=admission_dttm,med_category="cefazolin",med_group="antibiotic",med_route_category="iv",mar_action_category="given",med_dose=1,med_dose_unit="mg")]
+write(rbindlist(list(old_m,prior_m,anchor_m),fill=TRUE),"medication_admin_intermittent")
 
 Sys.setenv(COVID_POLICY="include",TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
@@ -207,7 +207,7 @@ stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
 method_figures <- list.files(file.path(result,"aggregate","analysis","figures"),recursive=TRUE)
 stopifnot(!any(grepl("screened_time_ranges|respiratory_support_",method_figures)))
 Sys.setenv(NCO_MIN_CELL_N=2,NCO_COVERAGE_START_DATE="2022-01-01")
-run("NCO/09_prior_imv_nco.R",c(result,data))
+run("NCO/09_prior_steroid_nco.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
 nco <- fread(file.path(result,"aggregate","NCO","calibrated_vs_uncalibrated.csv"))
 stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco$risk_ratio)),
