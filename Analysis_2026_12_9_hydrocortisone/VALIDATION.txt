@@ -1,68 +1,39 @@
-Validation completed locally on 2026-12-09 (America/New_York).
+Current validation: 2026-12-14 (America/New_York)
 
 Implemented scope
-- Standalone December 9 hydrocortisone 01--08 pipeline.
-- >=50 mg IV per given administration, configurable grace (24 hours default).
-- Paper tables/text/figures and historical ICU NCO EDA/bias sensitivity.
-- Original December 3 analysis folders and real results not modified.
+- December 9 hydrocortisone primary 01--07 analysis retained.
+- NCO changed from prior systemic steroids to previous POA pneumonia hospitalization.
+- POA ICD-10-CM J12--J18 or ICD-9-CM 480--486, any position; completed distinct
+  blocks admitted within 365 days before index admission; no prior ICU requirement.
+- Local CCW meta-analysis is no longer invoked or required for paper outputs.
+  Its standalone legacy script/helpers remain available for older workflows.
+- NCO: summaries/, diagnostics/, figures/. Paper: tables/, text/, figures/, provenance/.
+- Shared model diagnostics and curve data remain at their original analysis paths.
 
 Passed checks
-- All 35 R files parsed and both shell runners passed bash syntax checks.
-- Synthetic integration: 01--08, 24/96-hour strategy checks, COVID include/exclude,
-  outcome agreement, treatment routes/actions/doses, later initiation, early alive
-  discharge, weight-freezing, NCO and paper exports.
-- Eight focused test scripts: adjacent measurement filling, early alive discharge,
-  hospital blocks, local meta-analysis, outcome, prior ICU NCO, S/F pairing,
-  and steroid actions/dose/units/routes.
-- Cohort-rules fixture: pneumonia codes, HFNO criteria, pressor/lactate boundaries,
-  historical code status and prior-only measurement selection.
-- Actual single-command shell runner completed with synthetic CLIF source files,
-  including main paper outputs, unverified-coverage NCO analysis, refreshed paper
-  outputs, code fingerprints and R session information.
-- Empty supported-history subset completed with an unavailable calibration status.
-- NCO unit tests checked index-connected transfer exclusion, historical ICU dates,
-  an ICU entry within the year despite an older hospital admission, missing ADT,
-  invalid dates, left truncation, conflicting encounter IDs and sparse controls.
-- Paired-calibration covariance was checked against hand-calculable contributions;
-  lambda=0 working SE agrees with the primary CCW working SE.
-- Publication baseline counts reconcile; exact pooled/federated differences were
-  zero in the synthetic run.
-- Plot-label test confirms subtitles, captions and tags are removed. Representative
-  method, NCO-comparison and cohort-flow figures were visually inspected.
-- All 44 PNG figures from the single-command synthetic run had complete, valid
-  PNG checksums/image streams and corresponding vector PDF exports.
-- Changed-folder whitespace check passed.
+- All R source files parse; pipeline shell syntax and git diff whitespace checks.
+- Focused pneumonia NCO tests: ICD-9/10, POA status, RF/COVID-only exclusions,
+  lookback boundaries, ongoing/index-connected episodes, transfers counted once,
+  missing diagnosis/POA, invalid dates, conflicting IDs, date coverage and sparse cells.
+- Paired calibration algebra/covariance checks and nonestimable contrasts.
+- Full synthetic integration, /tmp/clif_dec9_41604: cohort/COVID checks, 24h and
+  96h strategies, five-method estimates, enhanced confounders, diagnostics,
+  pneumonia NCO, paper exports and plot labels. No local_ccw_meta folder created.
+- NCO lambda=0 working SE matches supported-subset primary CCW SE.
+- Sparse NCO rerun removes stale calibrated PNG/PDF/TeX, exports failure status,
+  and leaves primary paper estimates available.
+- Empty history-supported subset completes with unavailable calibration status.
+- Runner orchestration checked for normal/NCO-failure/explicit-skip paths;
+  paper assembly runs once and NCO failure propagates without discarding paper.
+- Actual runner provenance command executes; manifest includes code/session files.
+- Representative NCO calibration and main four-row RD figures visually inspected:
+  labels fit; no subtitle/caption/tag; clean PNG with matching PDF export.
 
-Clinical run remains outstanding
-The source /projects/emulate_icu/rclif_2_1 is not mounted on this computer.
-The screenshot establishes filenames, not access to the patient records.
-No clinical cohort counts, effect estimates or calibrated findings are claimed.
-Synthetic outputs live only in /tmp/clif_dec9_* and are not bundled here.
-
-Interpretation
-One prior-ICU NCO is used for an explicit log-scale bias-equivalence sensitivity,
-not a fitted multiple-NCO mixture or identified COCA correction. Date-bound support
-is not proof of complete capture. Working intervals preserve primary/NCO and
-clone covariance while fixing nuisance models and clipping cutoffs. Inspect
-convergence, overlap, balance, ESS and source coverage in the real run.
-
-2026-12-11 NCO replacement
-- Prior-year ICU admission replaced with prior-year recorded IMV in a separate
-  completed hospitalization block; index-connected transfers remain excluded.
-- Historical respiratory-support table replaces ADT as the NCO measurement source.
-- Passed focused tests for timing/window boundaries, device mapping, CPAP/NIPPV
-  exclusion, missing history, connected transfers, sparse cells and paired variance.
-- Passed full synthetic 01--08/24h/96h/NCO/paper-output integration after replacement.
-- Main cohort, treatment, confounder and 01--08 estimators unchanged.
-- Actual historical respiratory coverage and IMV prevalence require server data.
-
-2026-12-11 NCO replacement: previous systemic corticosteroid administration
-- Replaced prior IMV with any positive given IV/enteral/IM dose of the listed
-  systemic corticosteroids during a distinct hospitalization in the preceding year.
-- Historical intermittent MAR replaces respiratory support as the NCO source.
-- Retained chronology, index-connected block exclusion, coverage/unknown flags,
-  sparse-event checks and paired working-variance calibration.
-- Focused classification/history/calibration tests passed, including low doses,
-  excluded routes/fludrocortisone, missing MAR and discharge-time administration.
-- Full synthetic integration passed: 01--08, 24/96h, NCO and paper exports.
-- Actual historical MAR availability and NCO prevalence require server execution.
+Limitations
+- Clinical server data are not mounted locally. No clinical run or effect results
+  are claimed; all new test outputs are synthetic and live only in /tmp.
+- Historical diagnosis completeness cannot be established from hospitalization
+  date bounds. Missing diagnosis data are not coded as confirmed absence.
+- NCO calibration remains an exploratory log-scale bias-transport sensitivity,
+  holding nuisance fits/coverage selection fixed, not an identified COCA estimate.
+- Existing real result directories and older analysis folders were not modified.

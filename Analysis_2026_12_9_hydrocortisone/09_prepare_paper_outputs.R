@@ -9,11 +9,13 @@ root <- dirname(normalizePath(gsub("~+~"," ",script,fixed=TRUE)))
 source(file.path(root,"paper_plot_helpers.R"))
 if(!length(args)) stop("Supply RUN_ROOT")
 run <- normalizePath(args[1]);inp <- file.path(run,"sensitive","analysis")
-if(!file.exists(file.path(run,"aggregate","local_ccw_meta","COMPLETE.txt"))) stop("Complete 01--08 first")
+if(!file.exists(file.path(run,"aggregate","analysis","COMPLETE.txt"))) stop("Complete 01--07 first")
 out <- file.path(run,"aggregate","paper");figures <- file.path(out,"figures")
-dir.create(figures,recursive=TRUE,showWarnings=FALSE)
+tables <- file.path(out,"tables"); text_dir <- file.path(out,"text"); provenance <- file.path(out,"provenance")
+for(d in c(figures,tables,text_dir,provenance)) dir.create(d,recursive=TRUE,showWarnings=FALSE)
 unlink(file.path(out,"COMPLETE.txt"))
-unlink(file.path(out,c("table3_nco_calibration.csv","table3_nco_calibration.tex","nco_results_for_manuscript.txt")))
+unlink(file.path(tables,c("table3_nco_calibration.csv","table3_nco_calibration.tex")))
+unlink(file.path(text_dir,"nco_results_for_manuscript.txt"))
 cohort <- as.data.table(read_parquet(file.path(inp,"pneumonia_ccw_cohort.parquet")))
 design <- readRDS(file.path(inp,"analysis_design.rds"))
 if(!identical(design$analysis_version,"Analysis_2026_12_9_hydrocortisone")) stop("Use December 9 prepared data")
@@ -25,7 +27,7 @@ cohort[, observed_group:=ifelse(A_tau==1,"Early hydrocortisone","Later or no hyd
 cohort[, baseline_support_hfno:=as.integer(tolower(respiratory_support_category)=="high_flow_nc")]
 write <- function(x,f) {
   if(any(c("patient_id","hospitalization_id","hospital_block_id",".uid") %in% names(x))) stop("Identifier in aggregate paper output")
-  fwrite(x,file.path(out,f),na="")
+  fwrite(x,file.path(if(f=="output_manifest.csv") provenance else tables,f),na="")
 }
 fmt <- function(x,digits=2) ifelse(is.finite(x),formatC(x,format="f",digits=digits),"Not estimable")
 tex_escape <- function(s) {
@@ -40,7 +42,7 @@ write_tex <- function(x,file,caption) {
     paste0(paste(tex_escape(names(x)),collapse=" & ")," \\\\"),"\\midrule",
     apply(x,1,function(row) paste0(paste(tex_escape(as.character(row)),collapse=" & ")," \\\\")),
     "\\bottomrule","\\end{tabular}","}","\\end{table}")
-  writeLines(lines,file.path(out,file))
+  writeLines(lines,file.path(tables,file))
 }
 numeric_labels <- c(age_at_admission="Age, years",temperature="Temperature, C",wbc="White blood cells",
   glucose="Glucose",albumin="Albumin",nonresp_sofa_proxy="Nonrespiratory SOFA proxy",sf_ratio="SpO2/FiO2 ratio")
@@ -86,7 +88,7 @@ sites <- cohort[,.(patients=.N,early=sum(A_tau==1),later=sum(S>design$tau_interv
   no_observed_initiation=sum(S>design$horizon_intervals),primary_events=sum(delta),
   early_events=sum(delta[A_tau==1]),comparison_events=sum(delta[A_tau==0])),by=site]
 sites[,early_percent:=100*early/patients];write(sites,"cohort_by_site.csv")
-methods <- fread(file.path(run,"aggregate","local_ccw_meta","six_method_results.csv"))
+methods <- fread(file.path(run,"aggregate","analysis","five_method_results.csv"))
 table2 <- methods[,.(method,risk_early_percent=100*outcome_risk_treatment,risk_comparison_percent=100*outcome_risk_no_treatment,
   risk_difference_pp=100*risk_difference,rd_lower_pp=100*risk_difference_lower,rd_upper_pp=100*risk_difference_upper,
   risk_ratio,rr_lower=risk_ratio_lower,rr_upper=risk_ratio_upper,rmst_difference_days,
@@ -96,13 +98,7 @@ display <- table2[,.(Method=method,`RD, pp (95% CI)`=paste0(fmt(risk_difference_
   `RR (95% CI)`=paste0(fmt(risk_ratio)," (",fmt(rr_lower),", ",fmt(rr_upper),")"),
   `RMST difference, days (95% CI)`=paste0(fmt(rmst_difference_days)," (",fmt(rmst_lower_days),", ",fmt(rmst_upper_days),")"))]
 write(display,"table2_effect_estimates_display.csv");write_tex(display,"table2_effect_estimates.tex","Treatment-strategy contrasts for in-hospital death or hospice discharge by day 28.")
-identity <- fread(file.path(run,"aggregate","analysis","fed_vs_site_stratified_identity_check.csv"))
-write(identity,"pooled_federated_agreement.csv")
-for(name in c("weight_model_fit_diagnostics.csv","ccw_pooled_ess_by_interval.csv","weight_clipping_thresholds_and_fraction.csv",
-              "covariate_balance_summary.csv","ipcw_model_specification.csv","covariate_availability_and_processing.csv")) {
-  p <- file.path(run,"aggregate","analysis",name)
-  if(file.exists(p)) file.copy(p,file.path(out,name),overwrite=TRUE)
-}
+# Diagnostics stay in aggregate/analysis; paper provenance links to the originals.
 for(include_landmark in c(FALSE,TRUE)) {
   d <- methods[if(include_landmark) rep(TRUE,.N) else method_key!="landmark_ipw"]
   d[,method:=factor(method,levels=rev(unique(method)))]
@@ -115,7 +111,7 @@ for(include_landmark in c(FALSE,TRUE)) {
 curves <- fread(file.path(run,"aggregate","analysis","five_method_event_free_curves.csv"))
 # 07's curve schema is exported unchanged; its clean publication plots are
 # already available in aggregate/analysis/figures in PNG and vector PDF.
-write(curves,"method_event_free_curves.csv")
+# Source curve values remain in aggregate/analysis/five_method_event_free_curves.csv.
 p <- ggplot(curves[method_key=="fed_ccw"],aes(day,event_free_probability,color=strategy))+
   geom_step(linewidth=.85)+scale_color_manual(values=c("#28748A","#C45C42"))+
   coord_cartesian(ylim=c(0,1))+theme_minimal()+
@@ -162,29 +158,30 @@ description <- c(sprintf("Analysis: %s; COVID policy: %s.",design$analysis_versi
   "Nuisance models use the full enhanced candidate set after availability checks, with baseline, current and lagged covariates. Six-hour intervals; 28-day horizon; common network initiation numerator; site/strategy 1st/99th-percentile weight clipping. Inspect the exact model specification and future-fill audits.",
   sprintf("FED-CCW estimated risks of %.2f%% under early initiation and %.2f%% under later/no initiation. RD %.2f percentage points (95%% working CI %.2f to %.2f); RR %.3f (%.3f to %.3f); RMST difference %.3f days (%.3f to %.3f).",100*fed$outcome_risk_treatment,100*fed$outcome_risk_no_treatment,100*fed$risk_difference,100*fed$risk_difference_lower,100*fed$risk_difference_upper,fed$risk_ratio,fed$risk_ratio_lower,fed$risk_ratio_upper,fed$rmst_difference_days,fed$rmst_difference_lower_days,fed$rmst_difference_upper_days),
   sprintf("Nuisance fits flagged as nonconverged: %d. Review diagnostics before interpreting these estimates.",nonconverged),
-  "All intervals condition on fitted nuisance models, the common numerator and clipping cutoffs. Local meta-analysis targets a site-average contrast and need not match the participant-pooled effect. Landmark compares a different survivor population.",
+  "All intervals condition on fitted nuisance models, the common numerator and clipping cutoffs. Landmark compares a different survivor population. No local CCW meta-analysis is performed.",
   "These lines are a factual drafting aid, not a causal efficacy conclusion. Baseline physiology may include inherited adjacent future fills, documented in the analysis audits.")
-writeLines(description,file.path(out,"cohort_description_and_results.txt"))
-nco_path <- file.path(run,"aggregate","NCO","calibrated_vs_uncalibrated.csv")
-nco_config <- file.path(run,"aggregate","NCO","nco_run_configuration.csv")
-nco_is_steroid <- FALSE
+writeLines(description,file.path(text_dir,"cohort_description_and_results.txt"))
+nco_path <- file.path(run,"aggregate","nco_prior_pneumonia","summaries","calibrated_vs_uncalibrated.csv")
+nco_config <- file.path(run,"aggregate","nco_prior_pneumonia","diagnostics","nco_run_configuration.csv")
+nco_is_pneumonia <- FALSE
 if(file.exists(nco_config)) {
  config <- fread(nco_config)
- nco_is_steroid <- any(config$parameter=="nco_endpoint" & config$value=="prior_year_systemic_steroid")
+ nco_is_pneumonia <- any(config$parameter=="nco_endpoint" & config$value=="prior_year_pneumonia_hospitalization")
 }
-if(file.exists(nco_path) && file.exists(file.path(run,"aggregate","NCO","COMPLETE.txt")) && nco_is_steroid) {
-  nco <- fread(nco_path);write(nco,"table3_nco_calibration.csv")
+if(file.exists(nco_path) && file.exists(file.path(run,"aggregate","nco_prior_pneumonia","COMPLETE.txt")) && nco_is_pneumonia) {
+  nco <- fread(nco_path);write(if("lambda" %in% names(nco)) nco[lambda %in% c(0,1)] else nco,"table3_nco_calibration.csv")
   text <- if("lambda" %in% names(nco)) {
     z <- nco[lambda==1];u <- nco[lambda==0]
     display_nco <- nco[lambda %in% c(0,1),.(Analysis=method,Patients=eligible_patients,
       `RR (95% working interval)`=paste0(fmt(risk_ratio,3)," (",fmt(lower,3),", ",fmt(upper,3),")"))]
-    write_tex(display_nco,"table3_nco_calibration.tex","Primary RR before and after exploratory prior-systemic-steroid bias calibration in the same history-supported subset.")
-    sprintf("In the same %d history-supported patients, uncalibrated RR %.3f (%.3f to %.3f); prior-systemic-steroid bias-calibrated RR %.3f (%.3f to %.3f), assuming lambda=1. %s. This is an exploratory bias-transport sensitivity analysis.",z$eligible_patients,u$risk_ratio,u$lower,u$upper,z$risk_ratio,z$lower,z$upper,z$coverage_basis)
+    write_tex(display_nco,"table3_nco_calibration.tex","Primary RR before and after exploratory prior-pneumonia bias calibration in the same history-supported subset.")
+    sprintf("In the same %d history-supported patients, uncalibrated RR %.3f (%.3f to %.3f); prior-pneumonia bias-calibrated RR %.3f (%.3f to %.3f), assuming lambda=1. %s. This is an exploratory bias-transport sensitivity analysis.",z$eligible_patients,u$risk_ratio,u$lower,u$upper,z$risk_ratio,z$lower,z$upper,z$coverage_basis)
   } else paste(nco$status,collapse="; ")
-  writeLines(text,file.path(out,"nco_results_for_manuscript.txt"))
+  writeLines(text,file.path(text_dir,"nco_results_for_manuscript.txt"))
 }
 manifest <- data.table(path=list.files(file.path(run,"aggregate"),pattern="\\.(csv|txt|tex|png|pdf)$",recursive=TRUE),
   run=basename(run))
+manifest <- manifest[path!="paper/provenance/output_manifest.csv"]
 write(manifest,"output_manifest.csv")
 writeLines("Paper outputs complete. Figures contain no subtitle, caption or tag; explanations remain in figure_notes.csv.",file.path(out,"COMPLETE.txt"))
 cat("Paper outputs:",out,"\n")

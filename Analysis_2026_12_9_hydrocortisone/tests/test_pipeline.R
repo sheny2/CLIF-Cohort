@@ -77,7 +77,7 @@ med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group=
 med[7,mar_action_category:="not_given"]
 med[8,admin_dttm:=t0[8]+6*3600]
 write(med,"medication_admin_intermittent")
-# Full historical hospitalization + ADT fixture, with deterministic prior systemic corticosteroid.
+# Historical hospitalizations with deterministic prior POA pneumonia.
 old_h <- as.data.table(read_parquet(file.path(data,"clif_hospitalization.parquet")))
 old_a <- as.data.table(read_parquet(file.path(data,"clif_adt.parquet")))
 prior_h <- copy(old_h)
@@ -91,12 +91,11 @@ anchor_h <- copy(old_h[1]);anchor_h[,`:=`(patient_id="source_anchor",hospitaliza
 anchor_a <- anchor_h[,.(hospitalization_id,hospital_id,in_dttm=admission_dttm,out_dttm=discharge_dttm,location_category="ward")]
 write(rbind(old_h,prior_h,anchor_h),"hospitalization")
 write(rbind(old_a,prior_a,anchor_a),"adt")
-old_m <- as.data.table(read_parquet(file.path(data,"clif_medication_admin_intermittent.parquet")))
-prior_m <- prior_h[,.(hospitalization_id,admin_dttm=admission_dttm,
- med_category=rep(c("prednisone","cefazolin"),length.out=.N),med_group=rep(c("steroid","antibiotic"),length.out=.N),
- med_route_category="enteral",mar_action_category="given",med_dose=2,med_dose_unit="mg")]
-anchor_m <- anchor_h[,.(hospitalization_id,admin_dttm=admission_dttm,med_category="cefazolin",med_group="antibiotic",med_route_category="iv",mar_action_category="given",med_dose=1,med_dose_unit="mg")]
-write(rbindlist(list(old_m,prior_m,anchor_m),fill=TRUE),"medication_admin_intermittent")
+old_dx <- as.data.table(read_parquet(file.path(data,"clif_hospital_diagnosis.parquet")))
+prior_dx <- prior_h[,.(hospitalization_id,diagnosis_code=rep(c("J18.9","I10"),length.out=.N),
+ diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
+anchor_dx <- anchor_h[,.(hospitalization_id,diagnosis_code="I10",diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
+write(rbindlist(list(old_dx,prior_dx,anchor_dx),fill=TRUE),"hospital_diagnosis")
 
 Sys.setenv(COVID_POLICY="include",TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
@@ -195,9 +194,8 @@ spec <- fread(file.path(result,"aggregate","analysis","ipcw_model_specification.
 stopifnot(all(c("severity_resp_rate_model","severity_peep_set_model")%in%spec$term))
 design <- readRDS(file.path(result,"sensitive","analysis","analysis_design.rds"))
 stopifnot(identical(design$confounder_specification,"enhanced_full"))
-# Step 08 must accept the new version and produce the sixth method.
-run("08_local_ccw_meta_analysis.R",result)
-stopifnot(nrow(fread(file.path(result,"aggregate","local_ccw_meta","six_method_results.csv")))==6L)
+# No independently fitted local CCW/meta-analysis is produced or required.
+stopifnot(!dir.exists(file.path(result,"aggregate","local_ccw_meta")))
 qual <- as.data.table(read_parquet(file.path(treatment,"qualifying_steroid_administrations.parquet")))
 stopifnot(all(qual$med_category_clean=="hydrocortisone"),all(qual$dose_mg>=50),all(qual$med_route_clean=="iv"))
 figures <- list.files(work,pattern="\\.(png|pdf)$",recursive=TRUE,full.names=TRUE)
@@ -207,18 +205,18 @@ stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
 method_figures <- list.files(file.path(result,"aggregate","analysis","figures"),recursive=TRUE)
 stopifnot(!any(grepl("screened_time_ranges|respiratory_support_",method_figures)))
 Sys.setenv(NCO_MIN_CELL_N=2,NCO_COVERAGE_START_DATE="2022-01-01")
-run("NCO/09_prior_steroid_nco.R",c(result,data))
+run("NCO/09_prior_pneumonia_nco.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
-nco <- fread(file.path(result,"aggregate","NCO","calibrated_vs_uncalibrated.csv"))
+nco <- fread(file.path(result,"aggregate","nco_prior_pneumonia","summaries","calibrated_vs_uncalibrated.csv"))
 stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco$risk_ratio)),
- abs(nco[lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","NCO","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+ abs(nco[lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_prior_pneumonia","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
 paper <- file.path(result,"aggregate","paper")
-stopifnot(file.exists(file.path(paper,"cohort_description_and_results.txt")),
- nrow(fread(file.path(paper,"table2_effect_estimates.csv")))==6L,
- file.exists(file.path(paper,"table3_nco_calibration.csv")),
+stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt")),
+ nrow(fread(file.path(paper,"tables","table2_effect_estimates.csv")))==5L,
+ file.exists(file.path(paper,"tables","table3_nco_calibration.csv")),
  file.exists(file.path(paper,"figures","method_rd_main.pdf")))
 # Structural and rendered plot verification is separate from numerical checks.
 source(file.path(root,"paper_plot_helpers.R"))
 p <- clean_paper_plot(ggplot2::ggplot()+ggplot2::labs(title="Keep",subtitle="Drop",caption="Drop",tag="Drop"))
 stopifnot(is.null(p$labels$subtitle),is.null(p$labels$caption),is.null(p$labels$tag),p$labels$title=="Keep")
-cat("PASS: hydrocortisone enhanced 01--08 pipeline, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")
+cat("PASS: hydrocortisone enhanced 01--07 pipeline with pneumonia NCO and paper outputs, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")

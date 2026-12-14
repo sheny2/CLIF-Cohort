@@ -1,7 +1,8 @@
 # December 9 hydrocortisone target-trial emulation
 
-Standalone copy of the current hydrocortisone 01–08 pipeline, with paper outputs
-and prior-year systemic corticosteroid admission as a historical negative control. Older analysis
+Hydrocortisone 01–07 pipeline, with paper outputs and previous pneumonia
+hospitalization as a historical negative control. Local CCW meta-analysis is
+no longer run or included in the paper tables. Older analysis
 folders are unchanged. No real results are bundled with this code.
 
 ## Run on the Hopkins server
@@ -12,10 +13,10 @@ bash RUN_PIPELINE_COMMANDS.txt
 ```
 
 Each execution creates a fresh `results/run_*` folder. Source files are read only.
-Packages: arrow, data.table, dplyr, ggplot2, survival, metafor.
+Packages: arrow, data.table, dplyr, ggplot2, survival.
 Default source: `/projects/emulate_icu/rclif_2_1`, including historical
-`clif_hospitalization.parquet` and historical `clif_medication_admin_intermittent.parquet`.
-Expanded hospitalization records alone cannot establish prior systemic corticosteroid history.
+`clif_hospitalization.parquet` and historical `clif_hospital_diagnosis.parquet`.
+Hospitalization records alone cannot establish prior pneumonia history.
 Defaults inherited from the previous analysis: **24-hour grace, six-hour intervals,
 28-day horizon, administrative cutoff 2026-10-31, COVID included, no steroid washout,
 full enhanced candidate confounders, and 1st/99th-percentile weight clipping**.
@@ -55,16 +56,17 @@ date. `bash RUN_SENSITIVITIES.sh` runs both COVID policies. A user-specified
 | 03 | Candidate administration extraction |
 | 04 | >=50 mg IV hydrocortisone treatment definition |
 | 05 | Cohort EDA, support trajectories, timing and missingness |
-| 06 | Five-method library, sourced by 07 and 08 |
+| 06 | Five-method library, sourced by 07 |
 | 07 | FED-CCW, aligned pooled CCW, landmark IPW, IPCW without cloning, unweighted observed groups; diagnostics and working intervals |
-| 08 | Independent site CCW, REML/Hartung–Knapp meta-analysis and six-method comparisons |
+| 08 | Retained legacy script; not invoked by this pipeline |
 | 09 paper | Publication tables, factual cohort/results text and plots |
-| NCO/09 | Prior-year systemic corticosteroid EDA, weighted association, paired bias calibration and sensitivity |
+| NCO/09 | Previous pneumonia hospitalization EDA, weighted association, paired bias calibration and sensitivity |
 
-The runner writes main paper outputs after 08, runs NCO, then refreshes paper
-outputs to include NCO. If NCO fails, main outputs remain and the runner exits with
-the error. `RUN_NCO=0` explicitly skips NCO. No failed calibration is presented as
-successful correction.
+The runner completes 07, runs the pneumonia NCO, then assembles paper outputs
+once. If the NCO fails, paper outputs for the primary analysis are still assembled,
+and the runner exits with the NCO error. `RUN_NCO=0` skips NCO. No failed
+calibration is presented as successful correction. The retained 08 script and
+its helpers are legacy code only; the current run has no local meta-analysis.
 
 ## Paper outputs
 
@@ -74,24 +76,28 @@ All shareable outputs are under `results/run_*/aggregate`:
 |---|---|
 | eda | Cohort summaries, timing, respiratory support and missingness |
 | analysis | Five-method estimates, exact model terms, identity check, overlap/balance/weights/ESS |
-| local_ccw_meta | Site-specific and meta-analysis results, six methods |
-| NCO | Coverage/linkage audits, NCO EDA and calibrated-versus-uncalibrated RR |
-| paper | Publication tables, factual text, diagnostic summaries and output manifest |
+| nco_prior_pneumonia | Separate summaries/, diagnostics/ and figures/ for the pneumonia NCO |
+| paper | Separate tables/, text/, figures/ and provenance/ |
 
 Main files in `aggregate/paper`:
 
-- `table1_baseline.csv` and `.tex`; long version includes missingness counts.
-- `table2_effect_estimates.csv` and `.tex`: RD in percentage points, RR, RMST in days.
-- `table3_nco_calibration.csv` when NCO completes.
-- `cohort_by_site.csv`, `cohort_attrition.csv`, `pooled_federated_agreement.csv`.
-- `cohort_description_and_results.txt`, `nco_results_for_manuscript.txt`.
-- `output_manifest.csv`, `code_fingerprints.csv`, `sessionInfo.txt`.
+- `tables/table1_baseline.csv` and `.tex`; long version includes missingness counts.
+- `tables/table2_effect_estimates.csv` and `.tex`: five methods, no local meta-analysis.
+- `tables/table3_nco_calibration.csv` and `.tex`: lambda=0/1 manuscript comparison when available.
+- `tables/cohort_by_site.csv`, `tables/cohort_attrition.csv`.
+- `text/cohort_description_and_results.txt`, `text/nco_results_for_manuscript.txt`.
+- `provenance/output_manifest.csv`, `code_fingerprints.csv`, `sessionInfo.txt`.
+
+Model diagnostics and curve data remain in `aggregate/analysis`; they are no
+longer copied to `paper`. The output manifest points to their originals.
+Distinct primary-only curves and main/supplemental method forests remain in paper.
+NCO plots are generated only in `nco_prior_pneumonia/figures`, not copied into paper.
 
 Every folder keeps plots in `figures/`. **Subtitles, captions/footnotes and panel
 tags are removed from every exported plot**; explanations are saved separately in
 `figure_notes.csv`. Titles, axes, legends and facet labels remain. PNG plots also
 have vector PDF exports. Main RD forest omits landmark for readability; the
-supplemental forest and result tables include all six methods.
+supplemental forest and result tables include all five methods.
 
 Identifiers, patient records, historical episodes, weights and paired influence
 contributions stay under `sensitive/`. Baseline groups are observed initiation
@@ -108,8 +114,8 @@ coverage and selection are exported. Additional physiology uses prior measuremen
 inherited adjacent filling can use future observations. No unavailable measure is
 fabricated. Inspect convergence, aliasing, overlap, balance, clipping and ESS before
 using the text draft. Working intervals fix fitted nuisance models, common numerator
-and clipping cutoffs. Local meta-analysis targets an average site effect, while
-landmark targets a survivor population; neither must match participant-pooled CCW.
+and clipping cutoffs. Landmark targets a survivor population and need not match
+participant-pooled CCW.
 
 ## NCO configuration
 
@@ -118,11 +124,11 @@ not only index hospitalizations. Defaults use the same CLIF source directory.
 Optional settings:
 
 ```bash
-# Only set a date independently verified for BOTH hospitalization and medication-administration capture:
+# Only set a date independently verified for BOTH hospitalization and diagnosis capture:
 export NCO_COVERAGE_START_DATE=YYYY-MM-DD
 # Optional alternate full historical sources:
 export NCO_HOSPITALIZATION_PATH=/path/to/clif_hospitalization.parquet
-export NCO_MEDICATION_PATH=/path/to/clif_medication_admin_intermittent.parquet
+export NCO_DIAGNOSIS_PATH=/path/to/clif_hospital_diagnosis.parquet
 ```
 
 Without a verified start, the observed source-wide date spans define a supported
@@ -135,11 +141,11 @@ multiple-NCO mixture. No calibrated RD/RMST is inferred from an RR correction.
 ## Validation
 
 ```bash
-Rscript tests/test_prior_steroid_nco.R
+Rscript tests/test_prior_pneumonia_nco.R
 Rscript tests/test_steroid_actions.R
 Rscript tests/test_pipeline.R
 ```
 
 Tests generate synthetic CLIF data in `/tmp`; these are not clinical results.
-Integration covers 01–08, 24/96-hour strategies, NCO and paper exports. Actual
+Integration covers 01–07, 24/96-hour strategies, NCO and paper exports. Actual
 validation outcomes and limitations are recorded in `VALIDATION.txt`.

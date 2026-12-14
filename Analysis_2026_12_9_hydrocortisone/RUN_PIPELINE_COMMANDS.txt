@@ -24,11 +24,15 @@ export STEROID_TREATMENT_DIR="$RUN_ROOT/sensitive/steroid_treatment"
 Rscript 04_define_steroid_treatment.R "$STEROID_CANDIDATE_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$TREATMENT_GRACE_HOURS" 2>&1 | tee "$RUN_ROOT/logs/04.log"
 Rscript 05_cohort_summary_eda.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$RUN_ROOT/aggregate/eda" 1 "$CLIF_DATA_CUTOFF_DATE" "$RUN_ROOT/sensitive/eda_preparation" 2>&1 | tee "$RUN_ROOT/logs/05.log"
 Rscript 07_prepare_and_run_five_methods.R "$CLIF_DATA_DIR" "$COHORT_OUTPUT_DIR" "$STEROID_TREATMENT_DIR" "$RUN_ROOT" "$CLIF_DATA_CUTOFF_DATE" 2>&1 | tee "$RUN_ROOT/logs/07.log"
-Rscript 08_local_ccw_meta_analysis.R "$RUN_ROOT" 2>&1 | tee "$RUN_ROOT/logs/08.log"
-Rscript 09_prepare_paper_outputs.R "$RUN_ROOT" "$COHORT_OUTPUT_DIR" 2>&1 | tee "$RUN_ROOT/logs/09_paper.log"
+nco_status=0
 if [[ "${RUN_NCO:-1}" == "1" ]]; then
-  Rscript NCO/09_prior_steroid_nco.R "$RUN_ROOT" "$CLIF_DATA_DIR" 2>&1 | tee "$RUN_ROOT/logs/09_nco.log"
-  Rscript 09_prepare_paper_outputs.R "$RUN_ROOT" "$COHORT_OUTPUT_DIR" 2>&1 | tee "$RUN_ROOT/logs/10_paper_with_nco.log"
+  Rscript NCO/09_prior_pneumonia_nco.R "$RUN_ROOT" "$CLIF_DATA_DIR" 2>&1 | tee "$RUN_ROOT/logs/09_nco.log" || nco_status=$?
 fi
-Rscript -e 'args <- commandArgs(TRUE); root <- args[1]; out <- args[2]; files <- list.files(root, pattern="[.](R|sh|txt)$", full.names=TRUE, recursive=TRUE); files <- files[!grepl("/results/",files)]; write.csv(data.frame(file=substring(files,nchar(root)+2L),md5=unname(tools::md5sum(files))), file.path(out,"code_fingerprints.csv"),row.names=FALSE); writeLines(capture.output(sessionInfo()),file.path(out,"sessionInfo.txt"))' "$ROOT" "$RUN_ROOT/aggregate/paper"
+# Paper assembly uses 07 directly, including the completed NCO when available.
+Rscript 09_prepare_paper_outputs.R "$RUN_ROOT" "$COHORT_OUTPUT_DIR" 2>&1 | tee "$RUN_ROOT/logs/09_paper.log"
+Rscript -e 'args <- commandArgs(TRUE); root <- args[1]; out <- args[2]; files <- list.files(root, pattern="[.](R|sh|txt)$", full.names=TRUE, recursive=TRUE); files <- files[!grepl("/results/",files)]; write.csv(data.frame(file=substring(files,nchar(root)+2L),md5=unname(tools::md5sum(files))), file.path(out,"code_fingerprints.csv"),row.names=FALSE); writeLines(capture.output(sessionInfo()),file.path(out,"sessionInfo.txt")); run <- dirname(dirname(dirname(out))); ag <- file.path(run,"aggregate"); manifest <- list.files(ag,pattern="[.](csv|txt|tex|png|pdf)$",recursive=TRUE); manifest <- manifest[manifest!="paper/provenance/output_manifest.csv"]; write.csv(data.frame(path=manifest,run=basename(run)),file.path(out,"output_manifest.csv"),row.names=FALSE)' "$ROOT" "$RUN_ROOT/aggregate/paper/provenance"
+if [[ "$nco_status" != "0" ]]; then
+  echo "Primary/paper results saved; pneumonia NCO failed. Inspect logs/09_nco.log: $RUN_ROOT" >&2
+  exit "$nco_status"
+fi
 echo "Complete: $RUN_ROOT"
