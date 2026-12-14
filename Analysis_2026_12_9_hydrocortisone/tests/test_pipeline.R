@@ -5,6 +5,7 @@ file <- sub("^--file=","",grep("^--file=",commandArgs(FALSE),value=TRUE)[1])
 root <- dirname(dirname(normalizePath(gsub("~+~"," ",file,fixed=TRUE))))
 work <- file.path("/tmp",paste0("clif_dec9_",Sys.getpid()));dir.create(work)
 data <- file.path(work,"data");dir.create(data)
+Sys.unsetenv(c("NCO_EVENTS_PATH","NCO_EVENT_COVERAGE_PATH","NCO_HOSPITALIZATION_PATH","NCO_DIAGNOSIS_PATH","NCO_CANDIDATES"))
 source(file.path(root,"variable_rules.R"))
 stopifnot(identical(screen_measurements(c(0,29,30,37,45,46),"temperature"),c(NA_real_,NA_real_,30,37,45,NA_real_)))
 stopifnot(identical(screen_measurements(c(.5,50,2),"fio2"),c(.5,.5,NA_real_)))
@@ -95,7 +96,19 @@ old_dx <- as.data.table(read_parquet(file.path(data,"clif_hospital_diagnosis.par
 prior_dx <- prior_h[,.(hospitalization_id,diagnosis_code=rep(c("J18.9","I10"),length.out=.N),
  diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
 anchor_dx <- anchor_h[,.(hospitalization_id,diagnosis_code="I10",diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
-write(rbindlist(list(old_dx,prior_dx,anchor_dx),fill=TRUE),"hospital_diagnosis")
+injury_dx <- prior_dx[seq_len(.N)%%3L==0L];injury_dx[,diagnosis_code:="S52.501A"]
+accident_dx <- copy(injury_dx);accident_dx[,diagnosis_code:="W19.XXXA"]
+write(rbindlist(list(old_dx,prior_dx,anchor_dx,injury_dx,accident_dx),fill=TRUE),"hospital_diagnosis")
+events <- rbindlist(lapply(c("vaccination","preventive_visit","screening_colonoscopy"),function(domain) {
+ divisor <- match(domain,c("vaccination","preventive_visit","screening_colonoscopy"))+1L
+ z <- prior_h[seq_len(.N)%%divisor==0L]
+ z[,.(patient_id,event_id=paste(domain,hospitalization_id,sep="_"),event_type=domain,
+       event_dttm=admission_dttm+3600,status="completed",screening_intent=TRUE)]
+}))
+write_parquet(events,file.path(data,"nco_history_events.parquet"))
+coverage <- data.table(patient_id="*",event_type=c("vaccination","preventive_visit","screening_colonoscopy"),
+ coverage_start=as.POSIXct("2022-01-01",tz="UTC"),coverage_end=as.POSIXct("2027-01-01",tz="UTC"),complete_capture=TRUE)
+write_parquet(coverage,file.path(data,"nco_history_coverage.parquet"))
 
 Sys.setenv(COVID_POLICY="include",TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
@@ -205,11 +218,13 @@ stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
 method_figures <- list.files(file.path(result,"aggregate","analysis","figures"),recursive=TRUE)
 stopifnot(!any(grepl("screened_time_ranges|respiratory_support_",method_figures)))
 Sys.setenv(NCO_MIN_CELL_N=2,NCO_COVERAGE_START_DATE="2022-01-01")
-run("NCO/09_prior_pneumonia_nco.R",c(result,data))
+run("NCO/09_historical_nco_panel.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
-nco <- fread(file.path(result,"aggregate","nco_prior_pneumonia","summaries","calibrated_vs_uncalibrated.csv"))
-stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco$risk_ratio)),
- abs(nco[lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_prior_pneumonia","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+nco <- fread(file.path(result,"aggregate","nco_panel","summaries","calibrated_vs_uncalibrated.csv"))
+summary <- fread(file.path(result,"aggregate","nco_panel","summaries","candidate_summary.csv"))
+stopifnot(nrow(summary)==6L,all(summary$eligible_patients>0L),all(c("vaccination","screening_colonoscopy","traumatic_fracture") %in% summary$nco))
+stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco[!is.na(lambda),risk_ratio])),
+ abs(nco[nco=="pneumonia" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","pneumonia","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
 paper <- file.path(result,"aggregate","paper")
 stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt")),
  nrow(fread(file.path(paper,"tables","table2_effect_estimates.csv")))==5L,
@@ -219,4 +234,4 @@ stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt
 source(file.path(root,"paper_plot_helpers.R"))
 p <- clean_paper_plot(ggplot2::ggplot()+ggplot2::labs(title="Keep",subtitle="Drop",caption="Drop",tag="Drop"))
 stopifnot(is.null(p$labels$subtitle),is.null(p$labels$caption),is.null(p$labels$tag),p$labels$title=="Keep")
-cat("PASS: hydrocortisone enhanced 01--07 pipeline with pneumonia NCO and paper outputs, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")
+cat("PASS: hydrocortisone enhanced 01--07 pipeline with historical NCO panel and paper outputs, December 2 cohort, composite endpoint agreement across EDA/methods, two-folder outputs, 24h/96h strategies, and weight diagnostics.\nFixture/output: ",work,"\n",sep="")

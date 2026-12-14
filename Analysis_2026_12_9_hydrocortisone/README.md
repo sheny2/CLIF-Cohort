@@ -1,7 +1,6 @@
 # December 9 hydrocortisone target-trial emulation
 
-Hydrocortisone 01–07 pipeline, with paper outputs and previous pneumonia
-hospitalization as a historical negative control. Local CCW meta-analysis is
+Hydrocortisone 01–07 pipeline, with paper outputs and a historical negative-control candidate panel. Local CCW meta-analysis is
 no longer run or included in the paper tables. Older analysis
 folders are unchanged. No real results are bundled with this code.
 
@@ -60,9 +59,9 @@ date. `bash RUN_SENSITIVITIES.sh` runs both COVID policies. A user-specified
 | 07 | FED-CCW, aligned pooled CCW, landmark IPW, IPCW without cloning, unweighted observed groups; diagnostics and working intervals |
 | 08 | Retained legacy script; not invoked by this pipeline |
 | 09 paper | Publication tables, factual cohort/results text and plots |
-| NCO/09 | Previous pneumonia hospitalization EDA, weighted association, paired bias calibration and sensitivity |
+| NCO/09 | Historical NCO candidate-panel EDA, weighted association, paired bias calibration and sensitivity |
 
-The runner completes 07, runs the pneumonia NCO, then assembles paper outputs
+The runner completes 07, runs the historical NCO panel, then assembles paper outputs
 once. If the NCO fails, paper outputs for the primary analysis are still assembled,
 and the runner exits with the NCO error. `RUN_NCO=0` skips NCO. No failed
 calibration is presented as successful correction. The retained 08 script and
@@ -76,7 +75,7 @@ All shareable outputs are under `results/run_*/aggregate`:
 |---|---|
 | eda | Cohort summaries, timing, respiratory support and missingness |
 | analysis | Five-method estimates, exact model terms, identity check, overlap/balance/weights/ESS |
-| nco_prior_pneumonia | Separate summaries/, diagnostics/ and figures/ for the pneumonia NCO |
+| nco_panel | Comparison summaries, availability/overlap diagnostics, and separate candidate folders |
 | paper | Separate tables/, text/, figures/ and provenance/ |
 
 Main files in `aggregate/paper`:
@@ -91,7 +90,7 @@ Main files in `aggregate/paper`:
 Model diagnostics and curve data remain in `aggregate/analysis`; they are no
 longer copied to `paper`. The output manifest points to their originals.
 Distinct primary-only curves and main/supplemental method forests remain in paper.
-NCO plots are generated only in `nco_prior_pneumonia/figures`, not copied into paper.
+NCO plots are generated only under `nco_panel/figures` and its candidate folders, not copied into paper.
 
 Every folder keeps plots in `figures/`. **Subtitles, captions/footnotes and panel
 tags are removed from every exported plot**; explanations are saved separately in
@@ -117,6 +116,27 @@ using the text draft. Working intervals fix fitted nuisance models, common numer
 and clipping cutoffs. Landmark targets a survivor population and need not match
 participant-pooled CCW.
 
+## NCO candidates
+
+Default candidates: previous pneumonia hospitalization, traumatic fracture care,
+documented accidental injury, actual vaccine administration, completed preventive
+physical/wellness visit, and completed screening colonoscopy. Pneumonia is retained
+as a comparator. Missing vaccine/procedure sources are reported unavailable.
+See `aggregate/nco_panel/summaries/candidate_summary.csv` first.
+
+Vaccination and preventive services require dated outpatient/registry/procedure
+exports and patient/domain coverage declarations; they are not inferred from
+orders or screening diagnosis codes. Header-only source templates are in
+`NCO/input_templates/`.
+
+```bash
+export NCO_EVENTS_PATH=/path/to/nco_history_events.parquet
+export NCO_EVENT_COVERAGE_PATH=/path/to/nco_history_coverage.parquet
+# To update only NCO and paper from a completed 07 run:
+Rscript NCO/09_historical_nco_panel.R "$RUN_ROOT" "$CLIF_DATA_DIR"
+Rscript 09_prepare_paper_outputs.R "$RUN_ROOT"
+```
+
 ## NCO configuration
 
 See [NCO/README.md](NCO/README.md). Historical tables must include prior encounters,
@@ -135,13 +155,14 @@ Without a verified start, the observed source-wide date spans define a supported
 subset and results explicitly flag unverified capture. No outside-system care is
 assumed observed. The NCO comparison uses the same supported patients before and
 after calibration, and reports the full primary-cohort estimate separately.
-One NCO supports a bias-equivalence sensitivity analysis, not the manuscript's
-multiple-NCO mixture. No calibrated RD/RMST is inferred from an RR correction.
+Candidates are evaluated separately, with coverage and overlap reported. No combined
+multiple-NCO correction is fitted. No calibrated RD/RMST is inferred from an RR correction.
 
 ## Validation
 
 ```bash
 Rscript tests/test_prior_pneumonia_nco.R
+Rscript tests/test_historical_nco_panel.R
 Rscript tests/test_steroid_actions.R
 Rscript tests/test_pipeline.R
 ```
