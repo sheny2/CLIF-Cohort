@@ -15,14 +15,22 @@ All lookbacks are 365 days before **index hospital-block admission**, not before
 treatment or respiratory-failure onset. All candidates are prespecified and
 reported, including unavailable, unknown, constant and sparse candidates.
 
-| Endpoint name | Evidence counted | Evidence that does not establish a positive |
-|---|---|---|
-| `pneumonia` | Completed separate prior block with POA ICD-10-CM J12–J18 or ICD-9-CM 480–486 in any position | Respiratory failure, U07.1 alone, aspiration or VAP alone |
-| `traumatic_fracture` | POA traumatic fracture care in a completed separate prior block | Osteoporotic/pathological/stress fracture M-codes; ICD-10 sequela code ending S |
-| `accidental_injury` | POA traumatic injury plus an accidental external-cause code in the same historical encounter | Fracture alone does not establish accidental intent; missing or conflicting intent is unknown |
-| `vaccination` | Actual dated vaccine administered/completed record | Order, recommendation, refusal, cancelled visit, or Z23 encounter code alone |
-| `preventive_visit` | Actual completed preventive physical or wellness service | Generic office visit or an unperformed preventive-care referral |
-| `screening_colonoscopy` | Completed colonoscopy with explicitly documented screening intent, or HCPCS G0105/G0121 | Screening diagnosis/referral alone; scheduled/cancelled procedure; generic colonoscopy with unknown intent |
+The default panel contains **exactly four NCOs**:
+
+| Endpoint name | Positive definition |
+|---|---|
+| `ed_hospitalization` | Completed separate historical hospitalization block whose **first component admission** originated in the ED, irrespective of diagnosis |
+| `injury_fracture` | POA traumatic fracture care **OR** documented accidental injury, combined into one binary NCO |
+| `preventive_care` | Completed preventive physical/wellness visit **OR** completed screening colonoscopy, combined into one binary NCO |
+| `non_respiratory_vaccination` | Actual administered/completed hepatitis A/B, HPV or zoster vaccine, with documented product identity |
+
+Pneumonia hospitalization is no longer a current candidate. The earlier split
+injury and preventive-service candidates are combined to keep the total at four.
+ED-origin hospitalization means an admission beginning in the ED, not all
+standalone ED visits. A later ED-labelled transfer component does not change the
+origin of a direct-admission block. Missing/unknown admission origin is unknown.
+This candidate requires hospitalization dates and `admission_type_category`, but
+**does not require historical diagnosis records**.
 
 Traumatic fracture ICD-10 prefixes: S02, S12, S22, S32, S42, S52, S62, S72, S82,
 S92, physeal S490/S491, S590/S591, S790/S791, S890–S893, and T02/T08/T10/T12/T142;
@@ -34,7 +42,7 @@ intent codes make a would-be positive unknown. External cause coding is incomple
 in many records; an injury with no documented accidental intent is not coded as a
 confirmed non-accidental injury.
 
-Diagnosis candidates use merged overlapping/adjacent encounters (gaps <=6 hours),
+Hospital-based candidates use merged overlapping/adjacent encounters (gaps <=6 hours),
 completed before index admission, with block admission in the lookback window.
 The entire index-connected block is excluded. Each prior block counts once. A
 known positive dominates other ambiguous records; missing diagnoses or uncertain
@@ -43,9 +51,8 @@ sources capture hospital-based care only, not all outpatient injuries.
 
 ## Available data and optional outpatient sources
 
-Diagnosis-based candidates default to `clif_hospitalization.parquet` and
-`clif_hospital_diagnosis.parquet` in the CLIF source directory. Both must contain
-historical encounters. Overrides:
+ED hospitalization uses `clif_hospitalization.parquet`; injury/fracture also uses
+`clif_hospital_diagnosis.parquet` in the CLIF source directory. These sources must contain historical encounters. Overrides:
 
 ```bash
 export NCO_HOSPITALIZATION_PATH=/path/to/historical_hospitalization.parquet
@@ -80,20 +87,45 @@ Event columns:
 | Column | Meaning |
 |---|---|
 | `patient_id`, `event_id` | Required identifiers; event IDs stable within patient/domain |
-| `event_type` | Required: `vaccination`, `preventive_visit`, or `screening_colonoscopy` |
+| `event_type` | Required source domain: `vaccination` (or `non_respiratory_vaccination`), `preventive_visit`, or `screening_colonoscopy` |
 | `event_dttm` | Required column: actual administration/service timestamp, UTC |
 | `status` | Required: actual `given`, `administered`, `completed` or `performed`; orders/refusals/cancellations do not qualify |
 | `screening_intent` | For colonoscopy: explicit TRUE/FALSE; missing intent is unknown unless a screening-specific HCPCS code establishes intent |
-| `code_system`, `code` | Optional supporting codes; HCPCS G0105/G0121 establish screening intent, not completion |
+| `code_system`, `code` | Supporting product/procedure codes; recognized CVX codes can establish vaccine identity; HCPCS G0105/G0121 establish screening intent, not completion |
+| `vaccine_group` | Controlled vaccine identity when CVX is unavailable: `hepa`, `hepb`, `hepa_hepb`, `hpv`, `zoster` (documented equivalents listed below) |
 | `recorded_dttm` | Optional documentation timestamp; if present it must precede index admission |
 | `hospitalization_id` | Optional linkage; selected index-encounter IDs are excluded |
 | `source` | Optional provenance for audit |
 
 `event_type` is assigned during a reviewed source export: do not label a diagnostic
 colonoscopy or routine diagnostic office visit as preventive care. Preserve actual
-event dates rather than retrospective documentation dates. Vaccine identity/code
-and source should be retained for clinical review; CVX is an appropriate coding
-system for administered vaccines, not a substitute for administration status.
+event dates rather than retrospective documentation dates. Use UTC timestamps.
+A completed colonoscopy needs explicit `screening_intent=TRUE` or HCPCS G0105/G0121;
+a referral, screening diagnosis or scheduled procedure alone never counts.
+
+### Non-pneumonia-related vaccination: operational definition
+
+Use a conservative **allowlist**, not an assumption that every non-pneumococcal
+vaccine is unrelated. Qualifying vaccine families are hepatitis A, hepatitis B,
+combined hepatitis A/B, HPV and zoster/shingles. Their CVX allowlist is:
+`08,31,42,43,44,45,52,62,83,84,85,104,118,121,137,165,169,187,188,189,193,220`.
+Respiratory-antigen combinations such as DTaP-HepB-IPV are not included even though
+they contain HepB. Product/group classifications are audited.
+
+Alternatively use reviewed `vaccine_group` values: `hepa`/`hepatitis_a`,
+`hepb`/`hepatitis_b`, `hepa_hepb`/`hepatitis_a_b`, `hpv`, or
+`zoster`/`shingles`. Pneumococcal, influenza, COVID-19, RSV, Hib, pertussis-containing
+and other respiratory-target vaccine groups do not qualify. The allowlist also
+leaves other unreviewed vaccine products out; unknown identity is **unknown**, not
+a confirmed negative. Conflicting CVX and vaccine-group information is unknown.
+This is a prespecified conservative product selection, not proof that an included
+vaccine has no indirect relationship to pneumonia or care-seeking.
+
+A positive vaccine NCO requires actual given/administered/completed status AND
+in-scope product identity. A vaccine order, refusal, unspecified immunization or
+Z23 encounter code alone is insufficient. Existing vaccination exports lacking
+both a recognized CVX code and reviewed vaccine group need additional identity
+information; they are not silently accepted as non-respiratory vaccines.
 
 Coverage columns: `patient_id`, `event_type`, `coverage_start`, `coverage_end`,
 `complete_capture`. Each row must independently cover the patient's entire
@@ -102,6 +134,12 @@ lookback and end at/after index admission, with `complete_capture=TRUE`.
 that domain; use it only when justified. Do not create coverage from the first
 observed event. Gaps between coverage intervals are never silently bridged.
 A patient's absence from an outpatient table does not establish non-use.
+For `preventive_care`, a known negative requires coverage for **both**
+`preventive_visit` and `screening_colonoscopy`, or an explicit `preventive_care`
+coverage declaration encompassing both. A known positive in either subdomain
+remains positive, but calibration requires full combined coverage. For restricted
+vaccination, complete `vaccination` coverage covers the restricted endpoint;
+an explicit `non_respiratory_vaccination` coverage declaration is also accepted.
 
 With event records but no supported coverage, known positives are described,
 negatives remain unknown, and no calibration is performed on unsupported history.
@@ -140,11 +178,11 @@ aggregate/paper/
 To select a prespecified subset:
 
 ```bash
-NCO_CANDIDATES=traumatic_fracture,accidental_injury,vaccination,preventive_visit,screening_colonoscopy \
+NCO_CANDIDATES=ed_hospitalization,injury_fracture,preventive_care,non_respiratory_vaccination \
   Rscript NCO/09_historical_nco_panel.R /path/to/run /path/to/clif
 ```
 
-The default includes all six, retaining pneumonia for comparison. Every run's
+The default includes all four current NCOs, with no pneumonia-hospitalization row. Every run's
 `candidate_definitions.csv` records its selected candidates. A rerun only updates
 selected candidate folders and current panel comparison outputs; unselected older
 candidate folders may remain, and are not included in the current summary/paper.
@@ -176,6 +214,7 @@ mixture. Different eligible populations must not be silently compared as if equa
 
 - [CMS/CDC ICD-10-CM guidance](https://www.cms.gov/files/document/fy-2024-icd-10-cm-coding-guidelines-updated-02/01/2024.pdf): traumatic fracture care and encounter extensions.
 - [CMS/CDC external-cause guidance](https://www.cms.gov/files/document/fy-2025-icd-10-cm-coding-guidelines.pdf): intent coding and incomplete external-cause reporting.
+- [CDC CVX-to-vaccine-group mapping](https://www2a.cdc.gov/vaccines/iis/iisstandards/downloads/vax2vg_list.pdf): identity mapping used for the conservative CVX allowlist (reviewed 2026-12-14).
 - [CDC immunization data](https://www.cdc.gov/iis/core-data-elements/immunizations.html): vaccine event/CVX information.
 - [CMS screening colonoscopy codes](https://www.cms.gov/files/document/r13295cp.pdf): G0105/G0121 distinguish screening intent.
 - [CMS preventive visits](https://www.cms.gov/outreach-and-education/outreach/cmsnewmedia/preventive): preventive physical versus annual wellness services.

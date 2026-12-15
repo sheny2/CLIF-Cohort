@@ -18,17 +18,52 @@ classify_prior_pneumonia <- function(diagnosis) {
 
 # Candidate-specific classification, before episode aggregation.
 nco_registry <- function() data.table::data.table(
- endpoint=c("pneumonia","traumatic_fracture","accidental_injury","vaccination","preventive_visit","screening_colonoscopy"),
- label=c("Pneumonia hospitalization","Traumatic fracture care","Documented accidental injury","Vaccine administration","Preventive physical/wellness visit","Screening colonoscopy"),
- source=c(rep("hospital_diagnosis",3),rep("recorded_events",3)),
- definition=c("POA ICD-10 J12-J18 or ICD-9 480-486",
- "POA traumatic fracture codes; excludes pathological/stress fractures and ICD-10 sequelae",
- "POA injury plus an accidental external-cause code in the same encounter; missing intent is unknown",
- "Dated administered/completed vaccine record; orders/refusals excluded",
- "Dated completed preventive physical or wellness service; not a diagnostic office visit",
- "Dated completed colonoscopy with explicit screening intent or HCPCS G0105/G0121"))
+ endpoint=c("ed_hospitalization","injury_fracture","preventive_care","non_respiratory_vaccination"),
+ label=c("ED-origin hospitalization","Accidental injury or traumatic fracture care","Preventive care","Non-respiratory vaccination"),
+ source=c("hospitalization","hospital_diagnosis","recorded_events","recorded_events"),
+ definition=c("Completed prior block whose first component admission originated in the ED; no pneumonia restriction",
+ "POA traumatic fracture OR documented accidental injury, merged into one binary NCO",
+ "Completed preventive physical/wellness visit OR screening colonoscopy; combined domain coverage required",
+ "Documented administered/completed hepatitis A/B, HPV or zoster vaccine; excludes respiratory/uncertain products"))
+
+nco_event_domains <- function(endpoint) {
+ if(endpoint=="preventive_care")return(c("preventive_visit","screening_colonoscopy"))
+ if(endpoint=="non_respiratory_vaccination")return(c("vaccination","non_respiratory_vaccination"))
+ endpoint
+}
+
+# Conservative operational non-pneumonia-related vaccine definition. Product
+# identity is mandatory: never assume an unspecified vaccine is unrelated.
+non_respiratory_vaccine_flag <- function(e) {
+ group <- if("vaccine_group" %in% names(e))tolower(trimws(gsub("[ -]+","_",as.character(e$vaccine_group)))) else rep(NA_character_,nrow(e))
+ codes <- suppressWarnings(as.integer(as.character(e$code)))
+ cvx <- toupper(as.character(e$code_system)) %in% "CVX"
+ # CDC CVX-to-vaccine-group snapshot reviewed 2026-12-14; HepA, HepB,
+ # HepA-HepB, HPV and zoster ONLY, excluding respiratory-antigen combinations.
+ allowed_code <- cvx & codes %in% c(8,31,42,43,44,45,52,62,83,84,85,104,118,121,137,165,169,187,188,189,193,220)
+ allowed_group <- group %in% c("hepa","hepatitis_a","hepb","hepatitis_b","hepa_hepb","hepatitis_a_b","hpv","zoster","shingles")
+ respiratory_group <- group %in% c("pneumococcal","pneumopcv","pneumoppv","influenza","flu","covid19","covid_19","rsv","hib","pertussis","tdap","dtap","mmr","measles","varicella","adenovirus","bcg")
+ excluded_code <- cvx & codes %in% c(3,5,17,19,20,21,33,88,100,102,109,110,115,120,132,133,143,146)
+ flag <- rep(NA,nrow(e))
+ flag[allowed_code|allowed_group] <- TRUE
+ flag[respiratory_group|excluded_code] <- FALSE
+ flag[(allowed_code & respiratory_group)|(allowed_group & excluded_code)] <- NA
+ # A supplied but unreviewed CVX product cannot be overridden by a broad group.
+ flag[allowed_group & cvx & !is.na(e$code) & nzchar(trimws(as.character(e$code))) & !allowed_code] <- NA
+ flag
+}
 
 classify_historical_diagnoses <- function(diagnosis,endpoint) {
+ if(endpoint=="injury_fracture") {
+   d <- data.table::copy(data.table::as.data.table(diagnosis));d[,nco_row_id:=seq_len(.N)]
+   fracture <- classify_historical_diagnoses(d,"traumatic_fracture")
+   accident <- classify_historical_diagnoses(d,"accidental_injury")
+   af <- accident$nco_flag[match(fracture$nco_row_id,accident$nco_row_id)]
+   ff <- fracture$nco_flag
+   fracture[,nco_flag:=data.table::fifelse(ff %in% TRUE | af %in% TRUE,TRUE,
+     data.table::fifelse(is.na(ff)|is.na(af),NA,FALSE))]
+   return(fracture)
+ }
  if(endpoint=="pneumonia") {
    d <- classify_prior_pneumonia(diagnosis)
    data.table::setnames(d,"pneumonia_poa","nco_flag");return(d)
@@ -66,7 +101,15 @@ build_prior_diagnosis_nco <- function(cohort,crosswalk,hospitalization,diagnosis
   c <- data.table::copy(data.table::as.data.table(cohort))
   h <- data.table::copy(data.table::as.data.table(hospitalization))
   cw <- data.table::as.data.table(crosswalk)
-  d <- classify_historical_diagnoses(diagnosis,endpoint)
+  if(endpoint=="ed_hospitalization") {
+    if(!"admission_type_category" %in% names(h))stop("Historical hospitalization lacks admission_type_category")
+    origin <- tolower(trimws(gsub("[_-]+"," ",as.character(h$admission_type_category))))
+    known <- !is.na(origin)&!origin %in% c("","unknown","unspecified","other","na","n/a")
+    d <- data.table::data.table(hospitalization_id=as.character(h$hospitalization_id),
+      format="admission_type",code=origin,poa="not_applicable",
+      nco_flag=data.table::fifelse(known,origin %in% c("ed","emergency","emergency department"),NA))
+    if(any(d[,.(versions=data.table::uniqueN(code)),by=hospitalization_id]$versions>1L))stop("Conflicting historical admission origins")
+  } else d <- classify_historical_diagnoses(diagnosis,endpoint)
   stopifnot(!anyDuplicated(c$patient_id),!anyDuplicated(c$hospital_block_id))
   for(v in c("patient_id","hospitalization_id")) h[,(v):=as.character(get(v))]
   for(v in c("admission_dttm","discharge_dttm")) h[,(v):=as.POSIXct(get(v),tz="UTC")]
@@ -88,7 +131,8 @@ build_prior_diagnosis_nco <- function(cohort,crosswalk,hospitalization,diagnosis
   history <- episodes[!history_block_id %in% index_blocks & episode_start>=window_start & episode_end<window_end]
   flags <- d[,.(nco_event=if(any(nco_flag %in% TRUE)) TRUE else
     if(anyNA(nco_flag)) NA else FALSE),by=hospitalization_id]
-  entries <- merge(blocks[,.(hospitalization_id,history_block_id)],flags,by="hospitalization_id",all.x=TRUE)
+  flag_blocks <- if(endpoint=="ed_hospitalization")blocks[component_order==1L] else blocks
+  entries <- merge(flag_blocks[,.(hospitalization_id,history_block_id)],flags,by="hospitalization_id",all.x=TRUE)
   episode_flags <- entries[,.(nco_event=if(any(nco_event %in% TRUE)) TRUE else
     if(anyNA(nco_event)) NA else FALSE),by=history_block_id]
   history <- merge(history,episode_flags,by="history_block_id",all.x=TRUE)
@@ -159,19 +203,24 @@ build_prior_recorded_nco <- function(cohort,crosswalk,events,coverage,endpoint) 
  }
  for(v in c("hospitalization_id","code","code_system")) if(!v %in% names(e))e[,(v):=NA_character_]
  if(!"screening_intent" %in% names(e))e[,screening_intent:=NA]
- e <- e[event_type==endpoint & patient_id %in% c$patient_id]
+ domains <- nco_event_domains(endpoint)
+ e <- e[event_type %in% domains & patient_id %in% c$patient_id]
  if(any(is.na(e$event_id)|!nzchar(e$event_id)))stop("Missing event ID in selected NCO source")
  # Conflicting duplicated clinical events must be resolved upstream.
- if(any(e[,.(versions=data.table::uniqueN(.SD)),by=.(patient_id,event_id)]$versions>1L))stop("Conflicting duplicate NCO events")
- e <- unique(e,by=c("patient_id","event_id"))
+ if(any(e[,.(versions=data.table::uniqueN(.SD)),by=.(patient_id,event_type,event_id)]$versions>1L))stop("Conflicting duplicate NCO events")
+ e <- unique(e,by=c("patient_id","event_type","event_id"))
  c[,`:=`(window_end=as.POSIXct(admission_dttm,tz="UTC"),window_start=as.POSIXct(admission_dttm,tz="UTC")-365*86400)]
  e <- merge(e,c[,.(patient_id,hospital_block_id,window_start,window_end)],by="patient_id",all=FALSE)
  e[,in_window:=!is.na(event_dttm)&event_dttm>=window_start & event_dttm<window_end &
     (is.na(recorded_dttm)|recorded_dttm<window_end) & !hospitalization_id %in% crosswalk$hospitalization_id]
  e[,qualifying:=status %in% c("given","administered","completed","performed")]
- if(endpoint=="screening_colonoscopy")e[,qualifying:=qualifying &
+ if(endpoint %in% c("screening_colonoscopy","preventive_care"))e[event_type=="screening_colonoscopy",qualifying:=qualifying &
    (tolower(as.character(screening_intent)) %in% c("true","t","1","yes","y") |
     (toupper(code_system) %in% c("HCPCS","CPT/HCPCS") & toupper(code) %in% c("G0105","G0121")))]
+ if(endpoint=="non_respiratory_vaccination") {
+   e[,vaccine_in_scope:=non_respiratory_vaccine_flag(e)]
+   e[,qualifying:=qualifying & vaccine_in_scope %in% TRUE]
+ }
  # A screening referral/diagnosis is never a performed procedure.
  e[status %in% c("ordered","scheduled","cancelled","canceled","refused","not_given","not_done"),qualifying:=FALSE]
  hits <- e[in_window & qualifying]
@@ -185,27 +234,36 @@ build_prior_recorded_nco <- function(cohort,crosswalk,events,coverage,endpoint) 
    if(!all(required %in% names(cov)))stop("NCO coverage requires patient_id,event_type,coverage_start,coverage_end,complete_capture")
    cov[,`:=`(patient_id=as.character(patient_id),event_type=tolower(as.character(event_type)),
      coverage_start=nco_utc_time(coverage_start),coverage_end=nco_utc_time(coverage_end))]
-   cov <- cov[event_type==endpoint & tolower(as.character(complete_capture)) %in% c("true","1","yes","y")]
-   # Each interval must explicitly cover a full window; do not bridge gaps.
-   for(i in seq_len(nrow(cov)))c[(as.character(patient_id)==cov$patient_id[i] | cov$patient_id[i]=="*") &
-     !is.na(cov$coverage_start[i]) & !is.na(cov$coverage_end[i]) & window_start>=cov$coverage_start[i] &
-       window_end<=cov$coverage_end[i],full_source_window:=TRUE]
+   cov <- cov[event_type %in% c(domains,endpoint) & tolower(as.character(complete_capture)) %in% c("true","1","yes","y")]
+   covered <- function(types) {
+     answer <- rep(FALSE,nrow(c))
+     for(i in which(cov$event_type %in% types))answer <- answer |
+       ((as.character(c$patient_id)==cov$patient_id[i] | cov$patient_id[i]=="*") &
+        !is.na(cov$coverage_start[i]) & !is.na(cov$coverage_end[i]) &
+        c$window_start>=cov$coverage_start[i] & c$window_end<=cov$coverage_end[i])
+     answer
+   }
+   full <- if(endpoint=="preventive_care") covered(endpoint) |
+     (covered("preventive_visit") & covered("screening_colonoscopy")) else covered(c(domains,endpoint))
+   c[,full_source_window:=full]
  }
  e[,could_be_prior:=(is.na(recorded_dttm)|recorded_dttm<window_end) &
     !hospitalization_id %in% crosswalk$hospitalization_id &
     (is.na(event_dttm)|(event_dttm>=window_start & event_dttm<window_end))]
  uncertain_status <- is.na(e$status)|!e$status %in% c("given","administered","completed","performed","ordered","scheduled","cancelled","canceled","refused","not_given","not_done")
  uncertain_date <- is.na(e$event_dttm) & e$status %in% c("given","administered","completed","performed")
- uncertain_screening <- if(endpoint=="screening_colonoscopy")
-   e$status %in% c("completed","performed") & !e$qualifying &
+ uncertain_screening <- if(endpoint %in% c("screening_colonoscopy","preventive_care"))
+   e$event_type=="screening_colonoscopy" & e$status %in% c("completed","performed") & !e$qualifying &
    !tolower(as.character(e$screening_intent)) %in% c("false","f","0","no","n") else rep(FALSE,nrow(e))
- ambiguous <- e[could_be_prior & (uncertain_status|uncertain_date|uncertain_screening),hospital_block_id]
+ uncertain_vaccine <- if(endpoint=="non_respiratory_vaccination")
+   e$status %in% c("given","administered","completed","performed") & is.na(e$vaccine_in_scope) else rep(FALSE,nrow(e))
+ ambiguous <- e[could_be_prior & (uncertain_status|uncertain_date|uncertain_screening|uncertain_vaccine),hospital_block_id]
  c[,history_uncertain:=hospital_block_id %in% ambiguous]
  c[,prior_nco:=data.table::fifelse(prior_nco_blocks>0L,1L,data.table::fifelse(full_source_window & !history_uncertain,0L,NA_integer_))]
  c[,nco_eligible:=full_source_window & !is.na(prior_nco)]
  c[,days_since_last_nco:=as.numeric(difftime(window_end,last_nco_admission,units="days"))]
  list(cohort=c,nco_admissions=hits,history=e,
-   mapping=e[,.(rows=.N),by=.(event_type,status,code_system,code,qualifying)],
+   mapping=e[,.(rows=.N),by=c("event_type","status","code_system","code","qualifying",intersect(c("vaccine_group","vaccine_in_scope"),names(e)))],
    audit=data.table::data.table(measure=c("source_events","selected_domain_events","qualifying_events","coverage_rows"),
      value=c(nrow(events),nrow(e),nrow(hits),nrow(cov))))
 }

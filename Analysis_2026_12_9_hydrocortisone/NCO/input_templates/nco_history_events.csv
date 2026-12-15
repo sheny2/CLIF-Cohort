@@ -1,1 +1,1 @@
-patient_id,event_id,event_type,event_dttm,status,screening_intent,code_system,code,recorded_dttm,hospitalization_id,source
+patient_id,event_id,event_type,event_dttm,status,screening_intent,code_system,code,vaccine_group,recorded_dttm,hospitalization_id,source

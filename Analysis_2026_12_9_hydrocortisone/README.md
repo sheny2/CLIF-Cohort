@@ -15,7 +15,8 @@ Each execution creates a fresh `results/run_*` folder. Source files are read onl
 Packages: arrow, data.table, dplyr, ggplot2, survival.
 Default source: `/projects/emulate_icu/rclif_2_1`, including historical
 `clif_hospitalization.parquet` and historical `clif_hospital_diagnosis.parquet`.
-Hospitalization records alone cannot establish prior pneumonia history.
+ED-origin history uses admission type; injury/fracture additionally requires diagnoses.
+Vaccination and preventive-service history require the event sources described below.
 Defaults inherited from the previous analysis: **24-hour grace, six-hour intervals,
 28-day horizon, administrative cutoff 2026-10-31, COVID included, no steroid washout,
 full enhanced candidate confounders, and 1st/99th-percentile weight clipping**.
@@ -118,15 +119,17 @@ participant-pooled CCW.
 
 ## NCO candidates
 
-Default candidates: previous pneumonia hospitalization, traumatic fracture care,
-documented accidental injury, actual vaccine administration, completed preventive
-physical/wellness visit, and completed screening colonoscopy. Pneumonia is retained
-as a comparator. Missing vaccine/procedure sources are reported unavailable.
+Default: **four** NCOs—previous ED-origin hospitalization, accidental injury OR
+traumatic fracture care, preventive physical/wellness visit OR screening
+colonoscopy, and documented non-respiratory vaccination (hepatitis A/B, HPV,
+zoster). ED hospitalization replaces pneumonia hospitalization. Injury and
+preventive subtypes are combined so the panel has exactly four rows.
 See `aggregate/nco_panel/summaries/candidate_summary.csv` first.
 
 Vaccination and preventive services require dated outpatient/registry/procedure
 exports and patient/domain coverage declarations; they are not inferred from
-orders or screening diagnosis codes. Header-only source templates are in
+orders or screening diagnosis codes. Restricted vaccine records also need a
+recognized CVX code or reviewed vaccine group; unspecified vaccination is unknown. Header-only source templates are in
 `NCO/input_templates/`.
 
 ```bash

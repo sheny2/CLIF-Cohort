@@ -84,7 +84,7 @@ old_a <- as.data.table(read_parquet(file.path(data,"clif_adt.parquet")))
 prior_h <- copy(old_h)
 prior_h[, `:=`(hospitalization_id=paste0("prior_",hospitalization_id),
  admission_dttm=admission_dttm-100*86400,discharge_dttm=admission_dttm-98*86400,
- discharge_category="home")]
+ discharge_category="home",admission_type_category=rep(c("ed","direct","transfer"),length.out=.N))]
 prior_a <- prior_h[,.(hospitalization_id,hospital_id,in_dttm=admission_dttm,out_dttm=discharge_dttm,
  location_category=rep(c("icu","ward"),length.out=.N))]
 anchor_h <- copy(old_h[1]);anchor_h[,`:=`(patient_id="source_anchor",hospitalization_id="source_anchor",
@@ -103,7 +103,8 @@ events <- rbindlist(lapply(c("vaccination","preventive_visit","screening_colonos
  divisor <- match(domain,c("vaccination","preventive_visit","screening_colonoscopy"))+1L
  z <- prior_h[seq_len(.N)%%divisor==0L]
  z[,.(patient_id,event_id=paste(domain,hospitalization_id,sep="_"),event_type=domain,
-       event_dttm=admission_dttm+3600,status="completed",screening_intent=TRUE)]
+       event_dttm=admission_dttm+3600,status="completed",screening_intent=TRUE,
+       vaccine_group=if(domain=="vaccination")rep(c("hepb","influenza"),length.out=.N) else NA_character_)]
 }))
 write_parquet(events,file.path(data,"nco_history_events.parquet"))
 coverage <- data.table(patient_id="*",event_type=c("vaccination","preventive_visit","screening_colonoscopy"),
@@ -222,9 +223,9 @@ run("NCO/09_historical_nco_panel.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
 nco <- fread(file.path(result,"aggregate","nco_panel","summaries","calibrated_vs_uncalibrated.csv"))
 summary <- fread(file.path(result,"aggregate","nco_panel","summaries","candidate_summary.csv"))
-stopifnot(nrow(summary)==6L,all(summary$eligible_patients>0L),all(c("vaccination","screening_colonoscopy","traumatic_fracture") %in% summary$nco))
+stopifnot(nrow(summary)==4L,all(summary$eligible_patients>0L),all(c("ed_hospitalization","injury_fracture","preventive_care","non_respiratory_vaccination") %in% summary$nco))
 stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco[!is.na(lambda),risk_ratio])),
- abs(nco[nco=="pneumonia" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","pneumonia","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+ abs(nco[nco=="injury_fracture" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","injury_fracture","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
 paper <- file.path(result,"aggregate","paper")
 stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt")),
  nrow(fread(file.path(paper,"tables","table2_effect_estimates.csv")))==5L,

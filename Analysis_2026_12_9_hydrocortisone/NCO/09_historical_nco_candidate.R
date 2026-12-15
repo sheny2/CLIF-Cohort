@@ -10,8 +10,8 @@ if(!length(args)) stop("Supply a completed RUN_ROOT")
 run <- normalizePath(args[1]); data_dir <- if(length(args)>1) args[2] else Sys.getenv("CLIF_DATA_DIR","/projects/emulate_icu/rclif_2_1")
 hp <- Sys.getenv("NCO_HOSPITALIZATION_PATH",file.path(data_dir,"clif_hospitalization.parquet"))
 dp <- Sys.getenv("NCO_DIAGNOSIS_PATH",file.path(data_dir,"clif_hospital_diagnosis.parquet"))
-endpoint <- Sys.getenv("NCO_ENDPOINT","pneumonia")
-registry <- nco_registry(); entry <- registry[match(Sys.getenv("NCO_ENDPOINT","pneumonia"),registry$endpoint)]
+endpoint <- Sys.getenv("NCO_ENDPOINT","ed_hospitalization")
+registry <- nco_registry(); entry <- registry[match(Sys.getenv("NCO_ENDPOINT","ed_hospitalization"),registry$endpoint)]
 if(nrow(entry)!=1L || is.na(entry$endpoint))stop("Unknown NCO endpoint")
 label <- entry$label
 out <- file.path(run,"aggregate","nco_panel","candidates",endpoint)
@@ -50,24 +50,27 @@ unavailable <- function(reason) {
 read_source <- function(path) {
  if(tolower(tools::file_ext(path))=="csv") as.data.table(fread(path,colClasses="character")) else as.data.table(read_parquet(path))
 }
-if(entry$source=="hospital_diagnosis") {
- if(!file.exists(hp)||!file.exists(dp)) unavailable("Unavailable: historical hospitalization/diagnosis source missing")
- hds <- open_dataset(hp); dds <- open_dataset(dp)
- hc <- c("patient_id","hospitalization_id","admission_dttm","discharge_dttm")
+if(entry$source %in% c("hospital_diagnosis","hospitalization")) {
+ if(!file.exists(hp) || (entry$source=="hospital_diagnosis" && !file.exists(dp))) unavailable("Unavailable: required historical hospitalization/diagnosis source missing")
+ hds <- open_dataset(hp); dds <- if(entry$source=="hospital_diagnosis")open_dataset(dp) else NULL
+ hc <- c("patient_id","hospitalization_id","admission_dttm","discharge_dttm",if(endpoint=="ed_hospitalization")"admission_type_category")
  dc <- c("hospitalization_id","diagnosis_code","diagnosis_code_format","poa_present")
- if(!all(hc %in% hds$schema$names)||!all(dc %in% dds$schema$names)) stop("Historical CLIF source lacks required columns")
+ if(!all(hc %in% hds$schema$names)) unavailable("Unavailable: hospitalization source lacks dates, identifiers or ED admission origin")
+ if(!is.null(dds)&&!all(dc %in% dds$schema$names))stop("Historical diagnosis source lacks required columns")
  hspan <- hds |> summarise(first=min(admission_dttm,na.rm=TRUE),last=max(discharge_dttm,na.rm=TRUE)) |> collect()
  verified_text <- Sys.getenv("NCO_COVERAGE_START_DATE","");verified <- nzchar(verified_text)
  coverage_start <- if(verified) as.POSIXct(paste0(as.Date(verified_text)," 00:00:00"),tz="UTC") else as.POSIXct(hspan$first,tz="UTC")
  observed_end <- as.POSIXct(hspan$last,tz="UTC")
  if(!is.finite(as.numeric(coverage_start))||!is.finite(as.numeric(observed_end))) stop("Invalid history coverage dates")
- coverage_label <- if(verified) "User-verified hospitalization/diagnosis capture; within-system only" else "Hospitalization date bounds only; diagnosis completeness unverified"
+ coverage_label <- if(endpoint=="ed_hospitalization") {
+   if(verified)"User-verified hospitalization/admission-origin capture; within-system only" else "Hospitalization date bounds only; admission-origin completeness unverified"
+ } else if(verified) "User-verified hospitalization/diagnosis capture; within-system only" else "Hospitalization date bounds only; diagnosis completeness unverified"
  write(data.table(source=c("hospitalization","NCO window support"),first=c(as.character(hspan$first),as.character(coverage_start)),
    last=as.character(hspan$last),coverage_basis=coverage_label),"source_date_coverage.csv")
  ids <- as.character(cohort$patient_id)
  hosp <- hds |> filter(.data$patient_id %in% ids) |> select(all_of(hc)) |> collect() |> as.data.table()
  hids <- as.character(hosp$hospitalization_id)
- diagnosis <- dds |> filter(.data$hospitalization_id %in% hids) |> select(all_of(dc)) |> collect() |> as.data.table()
+ diagnosis <- if(!is.null(dds))dds |> filter(.data$hospitalization_id %in% hids) |> select(all_of(dc)) |> collect() |> as.data.table() else data.table()
  history <- build_prior_diagnosis_nco(cohort,cw,hosp,diagnosis,coverage_start,observed_end,endpoint)
 } else {
  ep <- Sys.getenv("NCO_EVENTS_PATH",file.path(data_dir,"nco_history_events.parquet"))
@@ -77,8 +80,9 @@ if(entry$source=="hospital_diagnosis") {
  if(!"event_type" %in% names(events))stop("Event source lacks event_type")
  coverage <- if(file.exists(cp))read_source(cp) else data.table()
  # A file may contain this domain's coverage even when there are zero events.
- domain_present <- any(tolower(as.character(events$event_type))==endpoint,na.rm=TRUE) ||
-   ("event_type" %in% names(coverage) && any(tolower(as.character(coverage$event_type))==endpoint,na.rm=TRUE))
+ domains <- nco_event_domains(endpoint)
+ domain_present <- any(tolower(as.character(events$event_type)) %in% domains,na.rm=TRUE) ||
+   ("event_type" %in% names(coverage) && any(tolower(as.character(coverage$event_type)) %in% c(domains,endpoint),na.rm=TRUE))
  if(!domain_present)unavailable("Unavailable: selected event domain has neither records nor coverage declaration")
  coverage_label <- "Patient/domain coverage declarations; absent declarations are unknown, never negative"
  history <- build_prior_recorded_nco(cohort,cw,events,coverage,endpoint)
@@ -137,7 +141,7 @@ minimum <- as.integer(Sys.getenv("NCO_MIN_CELL_N","10"))
 if(!is.finite(minimum)||minimum<2L) stop("NCO_MIN_CELL_N must be at least 2")
 write(data.table(parameter=c("nco_endpoint","definition","lookback_days","minimum_cell_count","grace_intervals", "source_hospitalization","source_diagnosis","source_events","source_event_coverage"),
   value=c(endpoint,entry$definition,"365",as.character(minimum),as.character(cfg$tau),
-    if(entry$source=="hospital_diagnosis")hp else "",if(entry$source=="hospital_diagnosis")dp else "",
+    if(entry$source %in% c("hospital_diagnosis","hospitalization"))hp else "",if(entry$source=="hospital_diagnosis")dp else "",
     if(entry$source=="recorded_events")ep else "",if(entry$source=="recorded_events")cp else "")),"nco_run_configuration.csv")
 contrasts <- list();final <- NULL
 for(m in seq_len(cfg$tau)) for(version in c("raw","clipped")) {
