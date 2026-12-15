@@ -10,8 +10,9 @@ if(!length(args)) stop("Supply a completed RUN_ROOT")
 run <- normalizePath(args[1]); data_dir <- if(length(args)>1) args[2] else Sys.getenv("CLIF_DATA_DIR","/projects/emulate_icu/rclif_2_1")
 hp <- Sys.getenv("NCO_HOSPITALIZATION_PATH",file.path(data_dir,"clif_hospitalization.parquet"))
 dp <- Sys.getenv("NCO_DIAGNOSIS_PATH",file.path(data_dir,"clif_hospital_diagnosis.parquet"))
-endpoint <- Sys.getenv("NCO_ENDPOINT","ed_hospitalization")
-registry <- nco_registry(); entry <- registry[match(Sys.getenv("NCO_ENDPOINT","ed_hospitalization"),registry$endpoint)]
+rp <- Sys.getenv("NCO_RESPIRATORY_PATH",file.path(data_dir,"clif_respiratory_support.parquet"))
+endpoint <- Sys.getenv("NCO_ENDPOINT","hospitalization")
+registry <- nco_registry(); entry <- registry[match(Sys.getenv("NCO_ENDPOINT","hospitalization"),registry$endpoint)]
 if(nrow(entry)!=1L || is.na(entry$endpoint))stop("Unknown NCO endpoint")
 label <- entry$label
 out <- file.path(run,"aggregate","nco_panel","candidates",endpoint)
@@ -41,53 +42,44 @@ unavailable <- function(reason) {
  write(data.table(status=reason,eligible_patients=0L,coverage_basis="Source unavailable"),"calibrated_vs_uncalibrated.csv")
  write(data.table(site=NA_character_,observed_group="All",patients=nrow(cohort),full_source_window=0L,
    unknown_history=nrow(cohort),observed_prior_nco=0L,calibration_eligible=0L,coverage_basis=reason),"nco_availability_by_site_and_group.csv")
- write(data.table(parameter=c("nco_endpoint","definition","status"),value=c(endpoint,entry$definition,reason)),"nco_run_configuration.csv")
- paths <- c(hp,dp,Sys.getenv("NCO_EVENTS_PATH",file.path(data_dir,"nco_history_events.parquet")),
-  Sys.getenv("NCO_EVENT_COVERAGE_PATH",file.path(data_dir,"nco_history_coverage.parquet")))
- write(data.table(source=c("hospitalization","diagnosis","events","event_coverage"),path=paths,available=file.exists(paths)),"source_date_coverage.csv")
+ write(data.table(parameter=c("nco_endpoint","definition","lookback_days","minimum_gap_before_t0_hours","window_anchor","status"),value=c(endpoint,entry$definition,"365","48","respiratory-failure T0",reason)),"nco_run_configuration.csv")
+ paths <- c(hp,dp,rp)
+ write(data.table(source=c("hospitalization","diagnosis","respiratory"),path=paths,available=file.exists(paths)),"source_date_coverage.csv")
  writeLines(reason,file.path(out,"COMPLETE.txt"));quit(status=0)
 }
-read_source <- function(path) {
- if(tolower(tools::file_ext(path))=="csv") as.data.table(fread(path,colClasses="character")) else as.data.table(read_parquet(path))
+if(!file.exists(hp))unavailable("Unavailable: historical hospitalization source missing")
+if(entry$source=="hospital_diagnosis" && !file.exists(dp))unavailable("Unavailable: historical diagnosis source missing")
+if(entry$source=="respiratory_support" && !file.exists(rp))unavailable("Unavailable: historical respiratory-support source missing")
+hds <- open_dataset(hp)
+dds <- if(entry$source=="hospital_diagnosis")open_dataset(dp) else NULL
+rds <- if(entry$source=="respiratory_support")open_dataset(rp) else NULL
+hc <- c("patient_id","hospitalization_id","admission_dttm","discharge_dttm",if(endpoint=="ed_hospitalization")"admission_type_category")
+dc <- c("hospitalization_id","diagnosis_code","diagnosis_code_format","poa_present")
+rc <- c("hospitalization_id","recorded_dttm","device_category")
+if(!all(hc %in% hds$schema$names))unavailable("Unavailable: hospitalization source lacks dates/IDs or admission origin")
+if(!is.null(dds)&&!all(dc %in% dds$schema$names))stop("Historical diagnosis source lacks required columns")
+if(!is.null(rds)&&!all(rc %in% rds$schema$names))stop("Historical respiratory source lacks required columns")
+hspan <- hds |> summarise(first=min(admission_dttm,na.rm=TRUE),last=max(discharge_dttm,na.rm=TRUE)) |> collect()
+span <- data.table(source="hospitalization",first=as.POSIXct(hspan$first,tz="UTC"),last=as.POSIXct(hspan$last,tz="UTC"))
+if(!is.null(rds)) {
+ rs <- rds |> summarise(first=min(recorded_dttm,na.rm=TRUE),last=max(recorded_dttm,na.rm=TRUE)) |> collect()
+ span <- rbind(span,data.table(source="respiratory",first=as.POSIXct(rs$first,tz="UTC"),last=as.POSIXct(rs$last,tz="UTC")))
 }
-if(entry$source %in% c("hospital_diagnosis","hospitalization")) {
- if(!file.exists(hp) || (entry$source=="hospital_diagnosis" && !file.exists(dp))) unavailable("Unavailable: required historical hospitalization/diagnosis source missing")
- hds <- open_dataset(hp); dds <- if(entry$source=="hospital_diagnosis")open_dataset(dp) else NULL
- hc <- c("patient_id","hospitalization_id","admission_dttm","discharge_dttm",if(endpoint=="ed_hospitalization")"admission_type_category")
- dc <- c("hospitalization_id","diagnosis_code","diagnosis_code_format","poa_present")
- if(!all(hc %in% hds$schema$names)) unavailable("Unavailable: hospitalization source lacks dates, identifiers or ED admission origin")
- if(!is.null(dds)&&!all(dc %in% dds$schema$names))stop("Historical diagnosis source lacks required columns")
- hspan <- hds |> summarise(first=min(admission_dttm,na.rm=TRUE),last=max(discharge_dttm,na.rm=TRUE)) |> collect()
- verified_text <- Sys.getenv("NCO_COVERAGE_START_DATE","");verified <- nzchar(verified_text)
- coverage_start <- if(verified) as.POSIXct(paste0(as.Date(verified_text)," 00:00:00"),tz="UTC") else as.POSIXct(hspan$first,tz="UTC")
- observed_end <- as.POSIXct(hspan$last,tz="UTC")
- if(!is.finite(as.numeric(coverage_start))||!is.finite(as.numeric(observed_end))) stop("Invalid history coverage dates")
- coverage_label <- if(endpoint=="ed_hospitalization") {
-   if(verified)"User-verified hospitalization/admission-origin capture; within-system only" else "Hospitalization date bounds only; admission-origin completeness unverified"
- } else if(verified) "User-verified hospitalization/diagnosis capture; within-system only" else "Hospitalization date bounds only; diagnosis completeness unverified"
- write(data.table(source=c("hospitalization","NCO window support"),first=c(as.character(hspan$first),as.character(coverage_start)),
-   last=as.character(hspan$last),coverage_basis=coverage_label),"source_date_coverage.csv")
- ids <- as.character(cohort$patient_id)
- hosp <- hds |> filter(.data$patient_id %in% ids) |> select(all_of(hc)) |> collect() |> as.data.table()
- hids <- as.character(hosp$hospitalization_id)
- diagnosis <- if(!is.null(dds))dds |> filter(.data$hospitalization_id %in% hids) |> select(all_of(dc)) |> collect() |> as.data.table() else data.table()
- history <- build_prior_diagnosis_nco(cohort,cw,hosp,diagnosis,coverage_start,observed_end,endpoint)
-} else {
- ep <- Sys.getenv("NCO_EVENTS_PATH",file.path(data_dir,"nco_history_events.parquet"))
- cp <- Sys.getenv("NCO_EVENT_COVERAGE_PATH",file.path(data_dir,"nco_history_coverage.parquet"))
- if(!file.exists(ep)) unavailable("Unavailable: outpatient immunization/procedure/preventive event source not supplied")
- events <- read_source(ep)
- if(!"event_type" %in% names(events))stop("Event source lacks event_type")
- coverage <- if(file.exists(cp))read_source(cp) else data.table()
- # A file may contain this domain's coverage even when there are zero events.
- domains <- nco_event_domains(endpoint)
- domain_present <- any(tolower(as.character(events$event_type)) %in% domains,na.rm=TRUE) ||
-   ("event_type" %in% names(coverage) && any(tolower(as.character(coverage$event_type)) %in% c(domains,endpoint),na.rm=TRUE))
- if(!domain_present)unavailable("Unavailable: selected event domain has neither records nor coverage declaration")
- coverage_label <- "Patient/domain coverage declarations; absent declarations are unknown, never negative"
- history <- build_prior_recorded_nco(cohort,cw,events,coverage,endpoint)
- write(data.table(source=c("events","coverage"),path=c(ep,cp),available=c(TRUE,file.exists(cp)),coverage_basis=coverage_label),"source_date_coverage.csv")
-}
+verified_text <- Sys.getenv("NCO_COVERAGE_START_DATE","");verified <- nzchar(verified_text)
+coverage_start <- if(verified)as.POSIXct(paste0(as.Date(verified_text)," 00:00:00"),tz="UTC") else max(span$first)
+observed_end <- min(span$last)
+if(!is.finite(as.numeric(coverage_start))||!is.finite(as.numeric(observed_end)))stop("Invalid history coverage dates")
+coverage_label <- if(verified)"User-verified start for required historical sources; within-system only" else
+ "Empirical source date bounds only; capture completeness unverified"
+span <- rbind(span,data.table(source="NCO window support",first=coverage_start,last=observed_end))
+span[,coverage_basis:=coverage_label]
+write(span,"source_date_coverage.csv")
+ids <- as.character(cohort$patient_id)
+hosp <- hds |> filter(.data$patient_id %in% ids) |> select(all_of(hc)) |> collect() |> as.data.table()
+hids <- as.character(hosp$hospitalization_id)
+diagnosis <- if(!is.null(dds))dds |> filter(.data$hospitalization_id %in% hids) |> select(all_of(dc)) |> collect() |> as.data.table() else NULL
+respiratory <- if(!is.null(rds))rds |> filter(.data$hospitalization_id %in% hids) |> select(all_of(rc)) |> collect() |> as.data.table() else NULL
+history <- build_historical_nco(cohort,cw,hosp,diagnosis,respiratory,coverage_start,observed_end,endpoint)
 c <- history$cohort
 write(history$audit,"history_linkage_audit.csv");write(history$mapping,"historical_code_mapping.csv")
 write_parquet(c,file.path(sensitive,"prior_nco_cohort.parquet"))
@@ -112,7 +104,7 @@ p <- ggplot(eda[scope=="full_source_window"],aes(site,100*prevalence,fill=observ
 ggsave(file.path(figures,"nco_prevalence.png"),p,width=10,height=6,dpi=220)
 if(nrow(recency)) {
   p <- ggplot(recency,aes(recency,patients,fill=observed_group))+geom_col(position="dodge")+
-    facet_wrap(~site)+theme_minimal()+labs(title=paste("Recency:",label),x="Days before index admission",y="Patients",fill="Observed group")
+    facet_wrap(~site)+theme_minimal()+labs(title=paste("Recency:",label),x="Days before respiratory-failure T0",y="Patients",fill="Observed group")
   ggsave(file.path(figures,"nco_recency.png"),p,width=11,height=7,dpi=220)
 }
 saved <- readRDS(file.path(inp,"weight_diagnostics_patient_level.rds"));cfg <- saved$config
@@ -139,10 +131,10 @@ arms <- rbindlist(lapply(restricted,function(x) {
 }))
 minimum <- as.integer(Sys.getenv("NCO_MIN_CELL_N","10"))
 if(!is.finite(minimum)||minimum<2L) stop("NCO_MIN_CELL_N must be at least 2")
-write(data.table(parameter=c("nco_endpoint","definition","lookback_days","minimum_cell_count","grace_intervals", "source_hospitalization","source_diagnosis","source_events","source_event_coverage"),
-  value=c(endpoint,entry$definition,"365",as.character(minimum),as.character(cfg$tau),
-    if(entry$source %in% c("hospital_diagnosis","hospitalization"))hp else "",if(entry$source=="hospital_diagnosis")dp else "",
-    if(entry$source=="recorded_events")ep else "",if(entry$source=="recorded_events")cp else "")),"nco_run_configuration.csv")
+write(data.table(parameter=c("nco_endpoint","definition","lookback_days","minimum_gap_before_t0_hours","cutoff_rule","minimum_cell_count","grace_intervals",
+  "source_hospitalization","source_diagnosis","source_respiratory"),
+ value=c(endpoint,entry$definition,"365","48","block discharge and qualifying evidence <= respiratory-failure T0 - 48h",
+   as.character(minimum),as.character(cfg$tau),hp,if(!is.null(dds))dp else "",if(!is.null(rds))rp else "")),"nco_run_configuration.csv")
 contrasts <- list();final <- NULL
 for(m in seq_len(cfg$tau)) for(version in c("raw","clipped")) {
   w1 <- unlist(lapply(restricted,function(x)(if(version=="raw")x$raw_W1[,m] else x$W1[,m])*x$R1[,m]),use.names=FALSE)
@@ -181,11 +173,11 @@ if(nrow(plotdata)) {
 }
 saveRDS(list(primary_fit=fit,patient_contributions=arms,final_nco=final,comparison=comparison),file.path(sensitive,"paired_calibration.rds"))
 writeLines(c(paste("Candidate:",label),paste("Definition:",entry$definition),
-  "Lookback: 365 days before index block admission; strictly prior events, no index-connected inpatient block or future event.",
-  "Hospital diagnosis candidates use completed prior blocks starting within the window. Event candidates use actual event date, completed/administered status, and patient/domain coverage declarations.",
-  "Unknown history remains missing; a known positive takes precedence over other uncertain records. Candidate definitions and supporting code references are in NCO/README.md.",
+  "Lookback: [respiratory-failure T0 -365 days, T0 -48 hours], inclusive. The entire prior block must have completed by the cutoff; index-connected blocks are excluded.",
+  "Previous hospitalization/ED/fracture care require a completed separate block. Previous respiratory support uses actual IMV/NIPPV/CPAP/HFNO observations within such blocks, at/before cutoff; no imputation.",
+  "Unknown diagnoses, admission origin, or respiratory records remain missing unless another historical positive establishes the binary NCO. Known room air/conventional oxygen do not qualify as advanced respiratory support.",
   paste("Coverage:",coverage_label),
-  "Default date support uses source-wide hospitalization date spans. Diagnosis records have no event timestamp; these bounds do not verify diagnosis capture or outside-system utilization.",
+  "Default date support uses empirical source spans (hospital/respiratory intersection for prior support). Diagnosis records have no individual event timestamp. Date spans do not verify complete capture or outside-system history.",
   "Observed-group EDA is descriptive. NCO weights use original clone risk sets at the final grace interval; these condition on survival/adherence and can introduce selection associations.",
   "The primary comparison uses the same history-supported subset, unchanged nuisance fits and truncation cutoffs; full-primary results are reported separately.",
   "Calibration: logRR_cal=logRR_primary-lambda*logPR_NCO. Lambda=1 assumes identical primary log-RR bias and historical log-PR association; lambda=0 is uncalibrated.",

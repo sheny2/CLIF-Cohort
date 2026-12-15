@@ -7,6 +7,7 @@ args <- commandArgs(TRUE)
 script <- sub("^--file=","",grep("^--file=",commandArgs(FALSE),value=TRUE)[1])
 root <- dirname(normalizePath(gsub("~+~"," ",script,fixed=TRUE)))
 source(file.path(root,"paper_plot_helpers.R"))
+source(file.path(root,"NCO/nco_helpers.R"))
 if(!length(args)) stop("Supply RUN_ROOT")
 run <- normalizePath(args[1]);inp <- file.path(run,"sensitive","analysis")
 if(!file.exists(file.path(run,"aggregate","analysis","COMPLETE.txt"))) stop("Complete 01--07 first")
@@ -164,6 +165,16 @@ writeLines(description,file.path(text_dir,"cohort_description_and_results.txt"))
 nco_root <- file.path(run,"aggregate","nco_panel")
 if(file.exists(file.path(nco_root,"COMPLETE.txt")) && file.exists(file.path(nco_root,"summaries","candidate_summary.csv"))) {
  candidates <- fread(file.path(nco_root,"summaries","candidate_summary.csv"))
+ current_nco <- all(candidates$nco %in% nco_registry()$endpoint) && all(vapply(seq_len(nrow(candidates)),function(i) {
+   if(grepl("^Candidate failed",candidates$status[i]))return(TRUE)
+   path <- file.path(nco_root,"candidates",candidates$nco[i],"diagnostics","nco_run_configuration.csv")
+   if(!file.exists(path))return(FALSE)
+   config <- fread(path)
+   identical(config[parameter=="minimum_gap_before_t0_hours",value],"48")
+ },logical(1)))
+ if(!current_nco) {
+   writeLines("Existing NCO results use obsolete definitions or a different/missing historical cutoff. Rerun NCO/09_historical_nco_panel.R before including NCO results in the paper.",file.path(text_dir,"nco_results_for_manuscript.txt"))
+ } else {
  nco <- fread(file.path(nco_root,"summaries","calibrated_vs_uncalibrated.csv"))
  write(candidates,"table3_nco_candidates.csv")
  rows <- if("lambda" %in% names(nco))nco[is.na(lambda)|lambda %in% c(0,1)] else nco
@@ -175,6 +186,7 @@ if(file.exists(file.path(nco_root,"COMPLETE.txt")) && file.exists(file.path(nco_
    write_tex(display_nco,"table3_nco_calibration.tex","Separate historical NCO calibration sensitivities; each uncalibrated/calibrated pair uses the same candidate-specific supported subset.")
  }
  text <- c("Historical negative-control candidates were evaluated separately; none was selected by its P value or resulting treatment estimate. No combined multiple-NCO correction was fitted.",
+   "Historical blocks started within 365 days before respiratory-failure T0 and completed at/before T0 minus 48 hours; index-connected blocks were excluded. Respiratory-support evidence also had to occur at/before that cutoff.",
    "Candidate-specific coverage can produce different eligible populations. Calibration remains an exploratory bias-transport sensitivity.")
  for(i in seq_len(nrow(candidates))) {
    id <- candidates$nco[i]
@@ -186,6 +198,7 @@ if(file.exists(file.path(nco_root,"COMPLETE.txt")) && file.exists(file.path(nco_
    text <- c(text,line)
  }
  writeLines(text,file.path(text_dir,"nco_results_for_manuscript.txt"))
+ }
 }
 manifest <- data.table(path=list.files(file.path(run,"aggregate"),pattern="\\.(csv|txt|tex|png|pdf)$",recursive=TRUE),
   run=basename(run))

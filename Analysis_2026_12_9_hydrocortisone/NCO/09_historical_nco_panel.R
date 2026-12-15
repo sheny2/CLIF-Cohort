@@ -91,8 +91,8 @@ if("lambda" %in% names(cal)) {
 writeLines(c("Start with summaries/candidate_summary.csv: availability, positive counts, eligible population, association and status for every requested candidate.",
  "Each candidate is a separate exploratory historical-control analysis. No best candidate is selected by its estimate or P value; no multiple-NCO empirical-null model is fitted.",
  "Different sources can imply different eligible subsets. Compare calibrated versus uncalibrated RR within each candidate, not across unmatched populations.",
- "Unavailable vaccine/procedure data are unknown, not zero. Vaccination and preventive-care candidates need actual dated events and patient/domain coverage declarations.",
- "The default four NCOs combine accident/fracture care and preventive-service subtypes; diagnostics/candidate_overlap.csv summarizes shared positives and correlation across the four controls.",
+ "All four controls use [respiratory-failure T0 -365 days, T0 -48 hours]. Prior blocks and qualifying evidence must have completed by the inclusive cutoff; current/index-connected admissions are excluded.",
+ "The default four controls are prior hospitalization, ED-origin hospitalization, advanced respiratory support and traumatic fracture care. Their overlap/correlation is reported in diagnostics/candidate_overlap.csv.",
  "All plots live in figures/ or candidates/<name>/figures/. Numerical summaries and diagnostics are separate. Patient-level records remain under sensitive/nco_panel/.",
  "Clinical plausibility of each candidate must be assessed independently; historical timing alone does not establish a shared-confounding/bias-transport assumption."),file.path(out,"RESULTS_GUIDE.txt"))
 writeLines(if(failed)"Panel completed with candidate errors; inspect candidate_summary.csv and logs/nco/." else "Panel completed; inspect availability/status for each candidate, including unavailable and sparse results.",file.path(out,"COMPLETE.txt"))

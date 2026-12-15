@@ -5,7 +5,7 @@ file <- sub("^--file=","",grep("^--file=",commandArgs(FALSE),value=TRUE)[1])
 root <- dirname(dirname(normalizePath(gsub("~+~"," ",file,fixed=TRUE))))
 work <- file.path("/tmp",paste0("clif_dec9_",Sys.getpid()));dir.create(work)
 data <- file.path(work,"data");dir.create(data)
-Sys.unsetenv(c("NCO_EVENTS_PATH","NCO_EVENT_COVERAGE_PATH","NCO_HOSPITALIZATION_PATH","NCO_DIAGNOSIS_PATH","NCO_CANDIDATES"))
+Sys.unsetenv(c("NCO_EVENTS_PATH","NCO_EVENT_COVERAGE_PATH","NCO_HOSPITALIZATION_PATH","NCO_DIAGNOSIS_PATH","NCO_RESPIRATORY_PATH","NCO_CANDIDATES"))
 source(file.path(root,"variable_rules.R"))
 stopifnot(identical(screen_measurements(c(0,29,30,37,45,46),"temperature"),c(NA_real_,NA_real_,30,37,45,NA_real_)))
 stopifnot(identical(screen_measurements(c(.5,50,2),"fio2"),c(.5,.5,NA_real_)))
@@ -78,10 +78,10 @@ med <- data.table(hospitalization_id=hospital,admin_dttm=t0+init*3600,med_group=
 med[7,mar_action_category:="not_given"]
 med[8,admin_dttm:=t0[8]+6*3600]
 write(med,"medication_admin_intermittent")
-# Historical hospitalizations with deterministic prior POA pneumonia.
+# Historical source fixture: non-pneumonia admissions, ED origins, fracture and support evidence.
 old_h <- as.data.table(read_parquet(file.path(data,"clif_hospitalization.parquet")))
 old_a <- as.data.table(read_parquet(file.path(data,"clif_adt.parquet")))
-prior_h <- copy(old_h)
+prior_h <- copy(old_h[seq_len(.N)%%5L!=0L])
 prior_h[, `:=`(hospitalization_id=paste0("prior_",hospitalization_id),
  admission_dttm=admission_dttm-100*86400,discharge_dttm=admission_dttm-98*86400,
  discharge_category="home",admission_type_category=rep(c("ed","direct","transfer"),length.out=.N))]
@@ -93,23 +93,16 @@ anchor_a <- anchor_h[,.(hospitalization_id,hospital_id,in_dttm=admission_dttm,ou
 write(rbind(old_h,prior_h,anchor_h),"hospitalization")
 write(rbind(old_a,prior_a,anchor_a),"adt")
 old_dx <- as.data.table(read_parquet(file.path(data,"clif_hospital_diagnosis.parquet")))
-prior_dx <- prior_h[,.(hospitalization_id,diagnosis_code=rep(c("J18.9","I10"),length.out=.N),
+prior_dx <- prior_h[,.(hospitalization_id,diagnosis_code="I10",
  diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
 anchor_dx <- anchor_h[,.(hospitalization_id,diagnosis_code="I10",diagnosis_code_format="ICD10CM",diagnosis_primary=TRUE,poa_present=TRUE)]
 injury_dx <- prior_dx[seq_len(.N)%%3L==0L];injury_dx[,diagnosis_code:="S52.501A"]
 accident_dx <- copy(injury_dx);accident_dx[,diagnosis_code:="W19.XXXA"]
 write(rbindlist(list(old_dx,prior_dx,anchor_dx,injury_dx,accident_dx),fill=TRUE),"hospital_diagnosis")
-events <- rbindlist(lapply(c("vaccination","preventive_visit","screening_colonoscopy"),function(domain) {
- divisor <- match(domain,c("vaccination","preventive_visit","screening_colonoscopy"))+1L
- z <- prior_h[seq_len(.N)%%divisor==0L]
- z[,.(patient_id,event_id=paste(domain,hospitalization_id,sep="_"),event_type=domain,
-       event_dttm=admission_dttm+3600,status="completed",screening_intent=TRUE,
-       vaccine_group=if(domain=="vaccination")rep(c("hepb","influenza"),length.out=.N) else NA_character_)]
-}))
-write_parquet(events,file.path(data,"nco_history_events.parquet"))
-coverage <- data.table(patient_id="*",event_type=c("vaccination","preventive_visit","screening_colonoscopy"),
- coverage_start=as.POSIXct("2022-01-01",tz="UTC"),coverage_end=as.POSIXct("2027-01-01",tz="UTC"),complete_capture=TRUE)
-write_parquet(coverage,file.path(data,"nco_history_coverage.parquet"))
+old_r <- as.data.table(read_parquet(file.path(data,"clif_respiratory_support.parquet")))
+prior_r <- prior_h[,.(hospitalization_id,recorded_dttm=admission_dttm+3600,
+ device_category=rep(c("imv","room_air","nasal_cannula","nippv","high_flow_nc","cpap"),length.out=.N))]
+write(rbindlist(list(old_r,prior_r),fill=TRUE),"respiratory_support")
 
 Sys.setenv(COVID_POLICY="include",TREATMENT_GRACE_HOURS=24,CLIF_DATA_CUTOFF_DATE="2026-10-31")
 run <- function(script,args) {
@@ -223,9 +216,16 @@ run("NCO/09_historical_nco_panel.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
 nco <- fread(file.path(result,"aggregate","nco_panel","summaries","calibrated_vs_uncalibrated.csv"))
 summary <- fread(file.path(result,"aggregate","nco_panel","summaries","candidate_summary.csv"))
-stopifnot(nrow(summary)==4L,all(summary$eligible_patients>0L),all(c("ed_hospitalization","injury_fracture","preventive_care","non_respiratory_vaccination") %in% summary$nco))
+stopifnot(nrow(summary)==4L,all(summary$eligible_patients>0L),all(c("hospitalization","ed_hospitalization","respiratory_support","traumatic_fracture") %in% summary$nco))
 stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco[!is.na(lambda),risk_ratio])),
- abs(nco[nco=="injury_fracture" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","injury_fracture","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+ abs(nco[nco=="traumatic_fracture" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","traumatic_fracture","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+for(id in summary$nco) {
+ hist <- as.data.table(read_parquet(file.path(result,"sensitive","nco_panel",id,"prior_nco_cohort.parquet")))
+ stopifnot(all(hist$window_end==hist$index_dttm-48*3600),
+   all(hist[prior_nco==1,last_nco_evidence]<=hist[prior_nco==1,window_end]))
+ config <- fread(file.path(result,"aggregate","nco_panel","candidates",id,"diagnostics","nco_run_configuration.csv"))
+ stopifnot(config[parameter=="minimum_gap_before_t0_hours",value]=="48")
+}
 paper <- file.path(result,"aggregate","paper")
 stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt")),
  nrow(fread(file.path(paper,"tables","table2_effect_estimates.csv")))==5L,

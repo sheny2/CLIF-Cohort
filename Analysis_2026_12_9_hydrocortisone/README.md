@@ -15,8 +15,8 @@ Each execution creates a fresh `results/run_*` folder. Source files are read onl
 Packages: arrow, data.table, dplyr, ggplot2, survival.
 Default source: `/projects/emulate_icu/rclif_2_1`, including historical
 `clif_hospitalization.parquet` and historical `clif_hospital_diagnosis.parquet`.
-ED-origin history uses admission type; injury/fracture additionally requires diagnoses.
-Vaccination and preventive-service history require the event sources described below.
+ED-origin history uses admission type; traumatic fracture history additionally
+requires diagnosis codes/POA; prior respiratory support uses raw respiratory records.
 Defaults inherited from the previous analysis: **24-hour grace, six-hour intervals,
 28-day horizon, administrative cutoff 2026-10-31, COVID included, no steroid washout,
 full enhanced candidate confounders, and 1st/99th-percentile weight clipping**.
@@ -117,54 +117,45 @@ using the text draft. Working intervals fix fitted nuisance models, common numer
 and clipping cutoffs. Landmark targets a survivor population and need not match
 participant-pooled CCW.
 
-## NCO candidates
+## NCO candidates and historical cutoff
 
-Default: **four** NCOs—previous ED-origin hospitalization, accidental injury OR
-traumatic fracture care, preventive physical/wellness visit OR screening
-colonoscopy, and documented non-respiratory vaccination (hepatitis A/B, HPV,
-zoster). ED hospitalization replaces pneumonia hospitalization. Injury and
-preventive subtypes are combined so the panel has exactly four rows.
-See `aggregate/nco_panel/summaries/candidate_summary.csv` first.
+Four NCOs: **previous hospitalization, previous ED-origin hospitalization,
+previous advanced respiratory support (IMV/NIPPV/CPAP/HFNO), and previous traumatic
+fracture care**. Vaccination, preventive care and broad accidental injury have
+been removed. The primary cohort/methods remain unchanged.
 
-Vaccination and preventive services require dated outpatient/registry/procedure
-exports and patient/domain coverage declarations; they are not inferred from
-orders or screening diagnosis codes. Restricted vaccine records also need a
-recognized CVX code or reviewed vaccine group; unspecified vaccination is unknown. Header-only source templates are in
-`NCO/input_templates/`.
+Each candidate uses **[respiratory-failure T0−365 days, T0−48 hours]**. The prior
+block must start within the window and finish at/before the inclusive 48-hour
+cutoff. The entire index-connected block is excluded, including transfers and
+older care in the current admission. Respiratory evidence must be an actual
+qualifying observation at/before cutoff in such a historical block. Missing
+historical respiratory records are unknown, not confirmed absence of support.
+
+Read `aggregate/nco_panel/summaries/candidate_summary.csv` first. Separate effects,
+coverage/status and overlap are reported. NCO calibration is an exploratory
+candidate-specific RR sensitivity; no combined correction or calibrated RD/RMST
+is manufactured. Details are in [NCO/README.md](NCO/README.md).
 
 ```bash
-export NCO_EVENTS_PATH=/path/to/nco_history_events.parquet
-export NCO_EVENT_COVERAGE_PATH=/path/to/nco_history_coverage.parquet
-# To update only NCO and paper from a completed 07 run:
+# Optional full historical sources, defaulting to the CLIF source directory:
+export NCO_HOSPITALIZATION_PATH=/path/to/clif_hospitalization.parquet
+export NCO_DIAGNOSIS_PATH=/path/to/clif_hospital_diagnosis.parquet
+export NCO_RESPIRATORY_PATH=/path/to/clif_respiratory_support.parquet
+# Only set a start independently verified for all sources required by the NCOs:
+export NCO_COVERAGE_START_DATE=YYYY-MM-DD
+# To rerun only NCO and paper from a completed 07 run:
 Rscript NCO/09_historical_nco_panel.R "$RUN_ROOT" "$CLIF_DATA_DIR"
 Rscript 09_prepare_paper_outputs.R "$RUN_ROOT"
 ```
 
-## NCO configuration
-
-See [NCO/README.md](NCO/README.md). Historical tables must include prior encounters,
-not only index hospitalizations. Defaults use the same CLIF source directory.
-Optional settings:
-
-```bash
-# Only set a date independently verified for BOTH hospitalization and diagnosis capture:
-export NCO_COVERAGE_START_DATE=YYYY-MM-DD
-# Optional alternate full historical sources:
-export NCO_HOSPITALIZATION_PATH=/path/to/clif_hospitalization.parquet
-export NCO_DIAGNOSIS_PATH=/path/to/clif_hospital_diagnosis.parquet
-```
-
-Without a verified start, the observed source-wide date spans define a supported
-subset and results explicitly flag unverified capture. No outside-system care is
-assumed observed. The NCO comparison uses the same supported patients before and
-after calibration, and reports the full primary-cohort estimate separately.
-Candidates are evaluated separately, with coverage and overlap reported. No combined
-multiple-NCO correction is fitted. No calibrated RD/RMST is inferred from an RR correction.
+Unverified source date bounds are reported as such. Missing sources yield an
+unavailable candidate; unknown histories stay unknown. Outside-system history is
+not assumed captured. Source coverage must support the full lookback through the
+48-hour cutoff.
 
 ## Validation
 
 ```bash
-Rscript tests/test_prior_pneumonia_nco.R
 Rscript tests/test_historical_nco_panel.R
 Rscript tests/test_steroid_actions.R
 Rscript tests/test_pipeline.R

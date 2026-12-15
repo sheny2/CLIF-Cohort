@@ -1,56 +1,49 @@
-Current validation: 2026-12-14 (America/New_York)
+Current validation: 2026-12-15 (America/New_York)
 
 Implemented scope
-- December 9 hydrocortisone primary 01--07 methods/cohort unchanged.
-- Exactly four current NCOs: ED-origin hospitalization; accidental injury OR
-  traumatic fracture care; preventive physical/wellness OR screening colonoscopy;
-  documented non-respiratory vaccination (HepA/HepB/HPV/zoster allowlist).
-  Lookback remains 365 days before index admission. Pneumonia hospitalization
-  is replaced by any-diagnosis ED-origin admission. Candidates are not pooled.
-- Hospital diagnosis candidates reuse completed/index-independent episode rules.
-- Outpatient event interface supports explicit dated statuses, screening intent,
-  optional documentation timestamps and patient/domain coverage declarations.
-- Missing event sources are unavailable; unsupported negatives remain unknown.
-- Per-candidate summaries/diagnostics/figures, panel comparison/overlap, and paper
-  tables/text are assembled without local CCW meta-analysis.
-- Old pneumonia entry point forwards to the current panel.
+- December 9 primary hydrocortisone cohort and 01--07 method code unchanged.
+- Exactly four NCOs: prior hospitalization; ED-origin hospitalization; observed
+  advanced respiratory support (IMV/NIPPV/CPAP/HFNO); traumatic fracture care.
+- Window anchored to respiratory-failure T0: T0-365d through T0-48h, inclusive.
+  Entire prior blocks must complete by cutoff; current/index-connected blocks
+  and transfers are excluded. Admission time is never substituted for T0.
+- Respiratory records must be actual valid in-encounter observations by cutoff;
+  missing respiratory evidence is unknown, not assumed absence of support.
+- Vaccination, preventive care, broad accidental injury and their external-event
+  schema/templates are removed from the current pipeline.
+- Standard historical hospitalization/diagnosis/respiratory tables are used.
+- No local CCW meta-analysis is run; NCOs remain separate exploratory sensitivities.
 
 Passed checks
-- All R sources parse, shell syntax check, changed-folder whitespace check.
-- Existing focused pneumonia/chronology/transfers/missing-data/calibration tests.
-- New panel helper tests: traumatic versus pathological/sequela fracture codes,
-  documented accidental versus unknown/other intent; actual vaccine status,
-  exact lookback boundary, future events/documentation, duplicate conflicts,
-  missing patient/domain coverage, unknown screening intent, scheduled versus
-  performed colonoscopy, HCPCS screening intent, and ISO UTC clock preservation.
-- Full synthetic 01--07 integration, /tmp/clif_dec9_48993: 24/96h strategies,
-  enhanced adjustment, all four current NCOs estimable, per-candidate calibrated
-  RR working intervals, overlap summary, five-method paper tables and clean plots.
-- Candidate-specific lambda=0 working SE agrees with supported primary CCW SE.
-- Missing outpatient-source smoke run: hospital candidates complete; vaccine/
-  preventive candidates are reported unavailable with unknown histories, not zero.
-- Previously successful vaccine candidate rerun with unavailable source removes
-  stale candidate/panel calibration PNG/PDF and manuscript TeX; paper retains
-  explicit unavailable status and the primary-method estimates.
-- Four-NCO unit checks: ED origin applies to the first component admission;
-  later ED-labelled transfers do not redefine origin; missing origin is unknown.
-- ED-hospitalization worker completes without historical diagnosis data.
-- Preventive composite: positive in either domain; known negatives/calibration
-  require coverage of both domains or explicit combined-domain coverage.
-- Restricted vaccine checks: HepB/HPV/zoster qualify, influenza/respiratory-antigen
-  combinations do not, unknown or conflicting CVX/group identity is unknown.
-- Four-panel comparison figure visually inspected; titles/axes/facet labels
-  fit, no subtitle/caption/tag, matching PNG/PDF exports.
+- Focused NCO tests: discharge exactly T0-48h qualifies, +1 second excludes,
+  -1 second qualifies; inclusive 365-day boundary; T0 rather than admission anchor.
+- First-component ED origin, later ED-labelled transfers, index-block exclusion
+  even for current-admission support older than 48h, missing origin/dates, no prior
+  episodes, duplicate conflicts, missing T0, incomplete source calendar coverage.
+- IMV/NIPPV/CPAP/HFNO positive; room air/conventional oxygen nonqualifying;
+  absent respiratory rows, invalid/future observation times and out-of-encounter
+  times unknown; known positives take precedence over ambiguous records.
+- Traumatic versus pathological/sequela fracture codes, missing diagnoses/POA.
+- Paired-calibration algebra, shared-patient covariance, empty arms and sparse cells.
+- Full synthetic 01--07 integration: /tmp/clif_dec9_60883. Cohort/outcome checks,
+  24h/96h strategies, enhanced adjustment, all four NCOs estimable, four-row summary,
+  per-patient 48h evidence audit, gap metadata, five-method paper tables and figures.
+- NCO lambda=0 working SE agrees with the supported-subset primary CCW SE.
+- Missing respiratory-source smoke run reports unavailable/unknown history,
+  with the 48-hour rule retained in configuration, without a silent negative.
+- Paper assembly from current completed NCO data includes the historical cutoff.
+- Four-panel comparison PNG visually inspected; matching PDF and clean labels.
+- R parse, pipeline shell syntax and changed-folder whitespace checks.
 
 Limitations
-- No clinical server data are mounted locally; all test outputs are synthetic,
-  outside the repo, and no clinical NCO counts/effects are claimed.
-- Vaccination/preventive service candidates need actual site event exports and
-  coverage information; templates are interfaces, not standard CLIF tables.
-- Hospital diagnosis date bounds do not establish complete history. Diagnosis
-  candidates reflect care observed in hospital records, not all outpatient care.
-- These are potential controls; historical timing does not validate equal
-  log-scale bias transport. Working intervals fix nuisance/coverage choices.
-- No control is selected by its treatment estimate or P value, and no combined
-  multiple-NCO empirical-null/COCA model is fitted. Overlap is explicitly reported.
-- Older analysis folders and existing real results are unchanged.
+- No clinical server data are mounted locally. All new validation outputs are
+  synthetic and remain under /tmp; no clinical NCO frequencies/effects are claimed.
+- Historical sources must contain prior encounters. Empirical date bounds do
+  not verify complete within-system or outside-system capture.
+- Historical fracture codes may be assigned retrospectively; no diagnosis event
+  timestamp is manufactured. Clinical evidence is tied to the completed block.
+- Hospitalization is a parent of the other histories. Overlap is reported, not
+  treated as independent evidence. Equal log-scale bias transport is not validated.
+- Working intervals hold nuisance models, clipping and coverage selection fixed.
+  No empirical-null mixture, identified COCA, or calibrated RD/RMST is fabricated.
+- Existing real results and older analysis folders were not modified.

@@ -3,81 +3,95 @@ suppressPackageStartupMessages(library(data.table))
 f <- sub("^--file=","",grep("^--file=",commandArgs(FALSE),value=TRUE)[1])
 root <- dirname(dirname(normalizePath(gsub("~+~"," ",f,fixed=TRUE))))
 source(file.path(root,"hospital_block_helpers.R"));source(file.path(root,"pneumonia_icd_helpers.R"));source(file.path(root,"NCO/nco_helpers.R"))
-stopifnot(nrow(nco_registry())==4L)
-stopifnot(format(nco_utc_time("2025-06-01T01:23:45Z"),"%H:%M:%S",tz="UTC")=="01:23:45")
-d <- data.table(hospitalization_id=paste0("h",1:9),diagnosis_code=c("S52.501A","M80.00XA","S52.501S","S52.501D","820.8","I10","S72.001A","S72.001A","S72.001A"),
- diagnosis_code_format=c(rep("ICD10CM",4),"ICD9CM",rep("ICD10CM",4)),poa_present=TRUE)
-stopifnot(identical(classify_historical_diagnoses(d,"traumatic_fracture")$nco_flag,c(TRUE,FALSE,FALSE,TRUE,TRUE,FALSE,TRUE,TRUE,TRUE)))
-cause <- copy(d[7:9]);cause[,diagnosis_code:=c("W19.XXXA","X95.9XXA","I10")]
-a <- classify_historical_diagnoses(rbind(d,cause),"accidental_injury")
-stopifnot(a[hospitalization_id=="h7",any(nco_flag %in% TRUE)],
- !a[hospitalization_id=="h8",any(nco_flag %in% TRUE)],
- is.na(a[hospitalization_id=="h9" & code=="S72001A",nco_flag]))
-index <- as.POSIXct("2025-06-01",tz="UTC")
-c <- data.table(patient_id=paste0("p",1:8),hospital_block_id=paste0("b",1:8),admission_dttm=index)
-cw <- data.table(hospitalization_id="index_encounter")
-e <- data.table(patient_id=c$patient_id,event_id=paste0("e",1:8),event_type="vaccination",event_dttm=index-30*86400,
- status=c("administered","ordered","refused","completed","completed","unknown","administered","administered"))
-e[4,event_dttm:=index+3600];e[5,event_dttm:=index-365*86400];e[7,event_dttm:=index-365*86400-1]
-e[8,recorded_dttm:=index+86400]
-cov <- data.table(patient_id="*",event_type="vaccination",coverage_start=index-500*86400,coverage_end=index+86400,complete_capture=TRUE)
-build <- function(events=e,coverage=cov,endpoint="vaccination")build_prior_recorded_nco(c,cw,events,coverage,endpoint)
-z <- build()$cohort
-stopifnot(z[patient_id=="p1",prior_nco]==1L,z[patient_id=="p2",prior_nco]==0L,z[patient_id=="p3",prior_nco]==0L,
- z[patient_id=="p4",prior_nco]==0L,z[patient_id=="p5",prior_nco]==1L,is.na(z[patient_id=="p6",prior_nco]),
- z[patient_id=="p7",prior_nco]==0L,z[patient_id=="p8",prior_nco]==0L)
-z <- build(coverage=data.table())$cohort
-stopifnot(!any(z$nco_eligible),z[patient_id=="p1",prior_nco]==1L,is.na(z[patient_id=="p2",prior_nco]))
-stopifnot(nrow(build(events=rbind(e,e))$nco_admissions)==2L)
-bad <- rbind(e,copy(e[1])[,status:="refused"])
-stopifnot(inherits(try(build(events=bad),silent=TRUE),"try-error"))
-# Per-patient coverage: no assumption that an absent outpatient patient is negative.
-partial <- copy(cov);partial[,patient_id:="p1"]
-z <- build(coverage=partial)$cohort
-stopifnot(z[patient_id=="p1",nco_eligible],!z[patient_id=="p2",nco_eligible])
-# Completed colonoscopy requires screening evidence. A referral never counts.
-s <- copy(e);s[,`:=`(event_type="screening_colonoscopy",status="completed",event_dttm=index-30*86400,
- recorded_dttm=as.POSIXct(NA,tz="UTC"),screening_intent=NA,code="45378",code_system="CPT")]
-s[1,screening_intent:=TRUE];s[2,screening_intent:=FALSE];s[4,`:=`(code="G0121",code_system="HCPCS")]
-s[5,`:=`(screening_intent=TRUE,status="scheduled")]
-cov2 <- copy(cov);cov2[,event_type:="screening_colonoscopy"]
-z <- build(events=s,coverage=cov2,endpoint="screening_colonoscopy")$cohort
-stopifnot(z[patient_id=="p1",prior_nco]==1L,z[patient_id=="p2",prior_nco]==0L,
- is.na(z[patient_id=="p3",prior_nco]),z[patient_id=="p4",prior_nco]==1L,z[patient_id=="p5",prior_nco]==0L)
-cat("PASS: fracture/accident phenotypes, actual event status/time, missing intent, duplicates, patient/domain coverage and unknown negatives.\n")
-# Four current NCOs: combined injuries, ED origin, preventive care, restricted vaccine.
-stopifnot(setequal(nco_registry()$endpoint,c("ed_hospitalization","injury_fracture","preventive_care","non_respiratory_vaccination")))
-x <- classify_historical_diagnoses(d,"injury_fracture")
-stopifnot(x[hospitalization_id=="h1",nco_flag],!x[hospitalization_id=="h2",nco_flag])
-h <- data.table(patient_id=rep(c$patient_id,each=2L),hospitalization_id=paste0("h",1:16),
- admission_dttm=rep(c(index-30*86400,index),8),discharge_dttm=rep(c(index-28*86400,index+86400),8),
- admission_type_category=rep(c("ed","ed","direct","ed","unknown","ed","transfer","ed"),2))
-cw_ed <- h[seq_len(.N)%%2L==0L,.(hospitalization_id)]
-ed <- build_prior_diagnosis_nco(c,cw_ed,h,data.table(),index-500*86400,index+86400,"ed_hospitalization")$cohort
-stopifnot(ed[patient_id=="p1",prior_nco]==1L,ed[patient_id=="p2",prior_nco]==0L,
- is.na(ed[patient_id=="p3",prior_nco]),ed[patient_id=="p4",prior_nco]==0L)
-# A later ED encounter within a transfer block does not turn a direct-origin block into ED-origin.
-b <- copy(h[patient_id=="p2" & admission_dttm<index]);b[,`:=`(hospitalization_id="transfer_later_ed",admission_type_category="ed",
- admission_dttm=index-28*86400+3600,discharge_dttm=index-27*86400)]
-z <- build_prior_diagnosis_nco(c,cw_ed,rbind(h,b),data.table(),index-500*86400,index+86400,"ed_hospitalization")$cohort
-stopifnot(z[patient_id=="p2",prior_nco]==0L)
-v <- copy(e);v[,`:=`(event_dttm=index-30*86400,status="administered",recorded_dttm=as.POSIXct(NA,tz="UTC"),
- code_system="CVX",code=c("43","88","165","187",NA,"110","999999","43"),vaccine_group=NA_character_)]
-v[5,vaccine_group:="influenza"];v[8,vaccine_group:="influenza"] # conflicting identity is unknown
-z <- build(events=v,coverage=cov,endpoint="non_respiratory_vaccination")$cohort
-stopifnot(z[patient_id=="p1",prior_nco]==1L,z[patient_id=="p2",prior_nco]==0L,
- z[patient_id=="p3",prior_nco]==1L,z[patient_id=="p4",prior_nco]==1L,z[patient_id=="p5",prior_nco]==0L,
- z[patient_id=="p6",prior_nco]==0L,is.na(z[patient_id=="p7",prior_nco]),is.na(z[patient_id=="p8",prior_nco]))
-# Positive in either preventive domain; a negative needs coverage of BOTH domains.
-physical <- copy(s[1]);physical[,`:=`(patient_id="p2",event_id="physical",event_type="preventive_visit",screening_intent=NA)]
-combined <- rbind(s,physical,fill=TRUE)
-z <- build(events=combined,coverage=cov2,endpoint="preventive_care")$cohort
-stopifnot(z[patient_id=="p2",prior_nco]==1L,!z[patient_id=="p2",nco_eligible])
-fullcov <- rbind(cov2,copy(cov2)[,event_type:="preventive_visit"])
-z <- build(events=combined,coverage=fullcov,endpoint="preventive_care")$cohort
-stopifnot(z[patient_id=="p1",prior_nco]==1L,z[patient_id=="p2",prior_nco]==1L,
- z[patient_id=="p2",nco_eligible],z[patient_id=="p5",prior_nco]==0L)
-cat("PASS: exactly four NCOs, ED origin/transfer logic, injury union, respiratory-vaccine exclusions and composite preventive coverage.\n")
-
-conflict <- data.table(code_system="CVX",code="207",vaccine_group="hepb")
-stopifnot(is.na(non_respiratory_vaccine_flag(conflict)))
+stopifnot(setequal(nco_registry()$endpoint,c("hospitalization","ed_hospitalization","respiratory_support","traumatic_fracture")))
+t0 <- as.POSIXct("2025-06-01",tz="UTC");cutoff <- t0-48*3600
+c <- data.table(patient_id=paste0("p",1:12),hospital_block_id=paste0("index",1:12),admission_dttm=t0-4*3600,index_dttm=t0)
+c[patient_id=="p5",admission_dttm:=t0-7*86400]
+prior <- c[,.(patient_id,hospitalization_id=paste0("prior",patient_id),admission_dttm=t0-10*86400,
+ discharge_dttm=t0-5*86400,admission_type_category="ed")]
+prior[patient_id=="p1",discharge_dttm:=cutoff]
+prior[patient_id=="p2",discharge_dttm:=cutoff+1]
+prior[patient_id=="p3",discharge_dttm:=cutoff-1]
+prior[patient_id=="p4",admission_dttm:=t0-365*86400-1]
+prior[patient_id=="p5",discharge_dttm:=t0-8*86400]
+prior[patient_id=="p6",admission_type_category:="direct"]
+prior[patient_id=="p7",admission_type_category:=NA_character_]
+index <- c[,.(patient_id,hospitalization_id=paste0("current",patient_id),admission_dttm,discharge_dttm=t0+86400,admission_type_category="ed")]
+h <- rbind(prior,index);cw <- index[,.(hospitalization_id)]
+d <- prior[,.(hospitalization_id,diagnosis_code="S52.501A",diagnosis_code_format="ICD10CM",poa_present=TRUE)]
+d[hospitalization_id=="priorp10",diagnosis_code:="M80.00XA"]
+d[hospitalization_id=="priorp11",poa_present:=NA]
+r <- prior[,.(hospitalization_id,recorded_dttm=admission_dttm+3600,device_category="imv")]
+r[hospitalization_id=="priorp1",recorded_dttm:=cutoff]
+r[hospitalization_id=="priorp5",device_category:="room_air"]
+r <- r[hospitalization_id!="priorp8"]
+r[hospitalization_id=="priorp9",recorded_dttm:=t0-20*86400]
+r <- rbind(r,data.table(hospitalization_id="currentp5",recorded_dttm=t0-3*86400,device_category="imv"))
+build <- function(endpoint,hh=h,dd=d,rr=r,cc=c,start=t0-500*86400)
+ build_historical_nco(cc,cw,hh,dd,rr,start,t0+86400,endpoint)
+x <- build("hospitalization")$cohort
+stopifnot(x[patient_id=="p1",prior_nco]==1L,x[patient_id=="p2",prior_nco]==0L,
+ x[patient_id=="p3",prior_nco]==1L,x[patient_id=="p4",prior_nco]==0L,
+ all(x$window_end==cutoff),all(x$window_start==t0-365*86400),
+ all(x[prior_nco==1L,last_nco_evidence]<=cutoff))
+# The T0-48h boundary is inclusive, independent of index admission time.
+b <- copy(h);b[hospitalization_id=="priorp4",admission_dttm:=t0-365*86400]
+stopifnot(build("hospitalization",hh=b)$cohort[patient_id=="p4",prior_nco]==1L)
+x <- build("ed_hospitalization")$cohort
+stopifnot(x[patient_id=="p6",prior_nco]==0L,is.na(x[patient_id=="p7",prior_nco]))
+# A subsequent ED transfer does not redefine direct origin.
+transfer <- copy(prior[patient_id=="p6"])[,`:=`(hospitalization_id="transfer",admission_type_category="ed",
+ admission_dttm=t0-5*86400+3600,discharge_dttm=t0-4*86400)]
+stopifnot(build("ed_hospitalization",hh=rbind(h,transfer))$cohort[patient_id=="p6",prior_nco]==0L)
+x <- build("respiratory_support")$cohort
+stopifnot(x[patient_id=="p1",prior_nco]==1L,x[patient_id=="p1",days_since_last_nco]==2,
+ x[patient_id=="p2",prior_nco]==0L,x[patient_id=="p5",prior_nco]==0L,
+ is.na(x[patient_id=="p8",prior_nco]),is.na(x[patient_id=="p9",prior_nco]))
+for(device in c("imv","nippv","cpap","high_flow_nc")) {
+ rr <- copy(r);rr[hospitalization_id=="priorp12",device_category:=device]
+ stopifnot(build("respiratory_support",rr=rr)$cohort[patient_id=="p12",prior_nco]==1L)
+}
+for(device in c("room_air","nasal_cannula","face_mask","trach_collar")) {
+ rr <- copy(r);rr[hospitalization_id=="priorp12",device_category:=device]
+ stopifnot(build("respiratory_support",rr=rr)$cohort[patient_id=="p12",prior_nco]==0L)
+}
+# Future/missing/out-of-hospital respiratory observations cannot establish support.
+rr <- copy(r);rr[hospitalization_id=="priorp12",recorded_dttm:=cutoff+1]
+stopifnot(is.na(build("respiratory_support",rr=rr)$cohort[patient_id=="p12",prior_nco]))
+x <- build("traumatic_fracture")$cohort
+stopifnot(x[patient_id=="p10",prior_nco]==0L,is.na(x[patient_id=="p11",prior_nco]))
+missing <- d[hospitalization_id!="priorp12"]
+stopifnot(is.na(build("traumatic_fracture",dd=missing)$cohort[patient_id=="p12",prior_nco]))
+x <- build("hospitalization",start=t0-300*86400)$cohort
+stopifnot(!any(x$nco_eligible))
+# Unknown source fields/dates cannot manufacture a negative; known positives dominate ambiguity.
+bad <- copy(h);bad[hospitalization_id=="priorp12",discharge_dttm:=as.POSIXct(NA,tz="UTC")]
+stopifnot(is.na(build("hospitalization",hh=bad)$cohort[patient_id=="p12",prior_nco]))
+extra <- copy(prior[patient_id=="p12"])[,`:=`(hospitalization_id="older",admission_dttm=t0-30*86400,discharge_dttm=t0-29*86400)]
+extra_r <- data.table(hospitalization_id="older",recorded_dttm=t0-30*86400+3600,device_category="nippv")
+stopifnot(build("respiratory_support",hh=rbind(h,extra),rr=rbind(r,extra_r))$cohort[patient_id=="p12",prior_nco]==1L)
+conflict <- rbind(h,copy(h[1])[,discharge_dttm:=discharge_dttm+3600])
+stopifnot(inherits(try(build("hospitalization",hh=conflict),silent=TRUE),"try-error"))
+cc <- copy(c);cc[,index_dttm:=NULL]
+stopifnot(inherits(try(build("hospitalization",cc=cc),silent=TRUE),"try-error"))
+code_fixture <- data.table(hospitalization_id=as.character(1:5),diagnosis_code=c("S52.501A","S52.501S","M80.00XA","820.8","I10"),
+ diagnosis_code_format=c("ICD10CM","ICD10CM","ICD10CM","ICD9CM","ICD10CM"),poa_present=TRUE)
+stopifnot(identical(classify_traumatic_fracture(code_fixture)$nco_flag,c(TRUE,FALSE,FALSE,TRUE,FALSE)))
+y <- rep(c(0,1),20);w1 <- rep(c(1,2,3,1),10);w0 <- rep(c(2,1,1,3),10)
+nco <- nco_contrast(y,w1,w0,minimum=2)
+primary_if <- .7*nco$influence
+cal <- paired_calibration(log(.8),primary_if,nco)
+stopifnot(abs(cal[lambda==1,log_rr]-(log(.8)-nco$summary$log_pr))<1e-12,
+ abs(cal[lambda==1,se_log_rr]-.3*nco$summary$se_log_pr)<1e-12,
+ abs(cal[lambda==0,risk_ratio]-.8)<1e-12)
+no_events <- nco_contrast(rep(0,40),w1,w0,minimum=2)
+stopifnot(no_events$status!="ok",!"lambda" %in% names(paired_calibration(log(.8),primary_if,no_events)))
+empty <- nco_contrast(y,rep(0,40),rep(0,40),minimum=2)
+stopifnot(empty$status=="Empty NCO arm",all(c("prevalence_ratio","pr_lower","pr_upper") %in% names(empty$summary)))
+cat("PASS: four hospital-history NCOs, inclusive T0-48h cutoff, transfers, observed respiratory modes, unknowns and paired calibration.\n")
+# A source with only the current encounters has no qualifying prior block.
+for(id in nco_registry()$endpoint) {
+ empty_history <- build(id,hh=index,dd=d[0],rr=r[0])$cohort
+ stopifnot(all(empty_history$prior_nco==0L))
+}
+cat("PASS: no-prior-episode cases complete for all four NCOs.\n")

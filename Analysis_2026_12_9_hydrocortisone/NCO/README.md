@@ -1,220 +1,192 @@
-# Historical negative-control candidate panel
+# Four hospital-history negative-control outcomes
 
 ```bash
 Rscript NCO/09_historical_nco_panel.R /path/to/completed/dec9_run /projects/emulate_icu/rclif_2_1
+Rscript 09_prepare_paper_outputs.R /path/to/completed/dec9_run
 ```
 
-The main runner invokes this panel after 07, then assembles paper outputs once.
-No local CCW meta-analysis is required. The old `09_prior_pneumonia_nco.R` entry
-point forwards to the current panel. Existing older NCO result folders are not
-reused or deleted; use a fresh run for a clean output tree.
+The full pipeline runs the panel after 07 and assembles paper outputs once.
+There is no local CCW meta-analysis. The legacy `09_prior_pneumonia_nco.R`
+command forwards to this current panel; it does not construct a pneumonia NCO.
+Vaccination and preventive-care candidates and their external-event interfaces
+have been removed.
 
-## Candidates
+## Current definitions and time window
 
-All lookbacks are 365 days before **index hospital-block admission**, not before
-treatment or respiratory-failure onset. All candidates are prespecified and
-reported, including unavailable, unknown, constant and sparse candidates.
+The panel contains **exactly four** NCOs:
 
-The default panel contains **exactly four NCOs**:
-
-| Endpoint name | Positive definition |
+| Endpoint | Positive definition |
 |---|---|
-| `ed_hospitalization` | Completed separate historical hospitalization block whose **first component admission** originated in the ED, irrespective of diagnosis |
-| `injury_fracture` | POA traumatic fracture care **OR** documented accidental injury, combined into one binary NCO |
-| `preventive_care` | Completed preventive physical/wellness visit **OR** completed screening colonoscopy, combined into one binary NCO |
-| `non_respiratory_vaccination` | Actual administered/completed hepatitis A/B, HPV or zoster vaccine, with documented product identity |
+| `hospitalization` | Any separate completed historical hospital block |
+| `ed_hospitalization` | A separate historical block whose **first component admission** originated in the ED, regardless of diagnosis |
+| `respiratory_support` | Actual IMV, NIPPV, CPAP or HFNO observation in a separate completed historical block |
+| `traumatic_fracture` | Present-on-admission traumatic fracture code in a separate completed historical block |
 
-Pneumonia hospitalization is no longer a current candidate. The earlier split
-injury and preventive-service candidates are combined to keep the total at four.
-ED-origin hospitalization means an admission beginning in the ED, not all
-standalone ED visits. A later ED-labelled transfer component does not change the
-origin of a direct-admission block. Missing/unknown admission origin is unknown.
-This candidate requires hospitalization dates and `admission_type_category`, but
-**does not require historical diagnosis records**.
+All four are anchored to the patient's **respiratory-failure time zero (T0)**,
+using `index_dttm` from the prepared analysis cohort. Hospital admission time is
+not substituted for a missing T0.
 
-Traumatic fracture ICD-10 prefixes: S02, S12, S22, S32, S42, S52, S62, S72, S82,
-S92, physeal S490/S491, S590/S591, S790/S791, S890–S893, and T02/T08/T10/T12/T142;
-ICD-9 800–829. Subsequent healing care is included, so this is prior **fracture
-care**, not a claim to identify the first incident fracture date.
-Accidental injury requires POA S00–T79 traumatic injury (ICD-9 800–959) and
-V00–X59 external-cause coding (ICD-9 E800–E929). Conflicting intentional/undetermined
-intent codes make a would-be positive unknown. External cause coding is incomplete
-in many records; an injury with no documented accidental intent is not coded as a
-confirmed non-accidental injury.
+```text
+T0 -365 days <= historical block admission
+historical block discharge <= T0 -48 hours
+qualifying respiratory observation <= T0 -48 hours
+```
 
-Hospital-based candidates use merged overlapping/adjacent encounters (gaps <=6 hours),
-completed before index admission, with block admission in the lookback window.
-The entire index-connected block is excluded. Each prior block counts once. A
-known positive dominates other ambiguous records; missing diagnoses or uncertain
-POA/code format make otherwise negative histories unknown. Hospital diagnosis
-sources capture hospital-based care only, not all outpatient injuries.
+Both boundaries are inclusive. The whole previous stay must have ended by the
+48-hour cutoff; a stay ending a second after the cutoff does not qualify, even
+if it began earlier. This provides a full 48-hour gap between completed historical
+care and T0. A hospital block starting before the 365-day window is not counted,
+even if its discharge or a support observation falls inside the window.
 
-## Available data and optional outpatient sources
+Overlapping encounters and gaps <=6 hours are merged using running block end.
+The entire selected **index-connected block is excluded**, including transfers
+and any care in the current admission more than 48 hours before T0. Future and
+ongoing blocks are excluded. One prior block counts once, even with multiple
+fracture codes/support records. These rules do not alter the primary cohort,
+treatment definition or outcome analysis.
 
-ED hospitalization uses `clif_hospitalization.parquet`; injury/fracture also uses
-`clif_hospital_diagnosis.parquet` in the CLIF source directory. These sources must contain historical encounters. Overrides:
+For ED history, admission origin is taken from the first component encounter.
+A later ED-labelled transfer cannot turn a direct-admission block into an
+ED-origin admission. Missing/unknown admission origin makes otherwise negative
+ED history unknown. Standalone ED visits absent from the hospitalization table
+are not captured by this definition.
+
+## Respiratory and fracture evidence
+
+Respiratory support uses raw `clif_respiratory_support` observations with
+`device_category` exactly `imv`, `nippv`, `cpap` or `high_flow_nc`, after case/
+separator normalization. No prior S/F threshold, FiO2 threshold or minimum support
+duration is required. CPAP is included as historical noninvasive support even
+though CPAP alone does not establish eligibility for the primary cohort.
+
+Room air, conventional nasal cannula, face mask and tracheostomy collar are
+known nonqualifying states for this **advanced-support** NCO. They are not
+silently grouped with IMV/NIPPV/HFNO. Unknown device categories, absent historical
+respiratory records, and timestamps outside the corresponding encounter make an
+otherwise negative historical support record unknown. There is no rolling fill,
+nearest-observation imputation, or use of current-admission respiratory data.
+A recorded qualifying positive takes precedence over other ambiguous records.
+
+The observation must fall within its component admission/discharge timestamps,
+within the historical window and at/before the 48-hour cutoff. The respiratory
+NCO additionally requires its historical block to have completed by that cutoff.
+No prior hospitalization is an observed zero for prior support only within the
+supported history window; it is not evidence that all outside-system care was
+captured.
+
+Fracture ICD-10-CM prefixes: S02, S12, S22, S32, S42, S52, S62, S72, S82, S92;
+physeal S490/S491, S590/S591, S790/S791, S890–S893; T02/T08/T10/T12/T142.
+ICD-9-CM 800–829 also qualifies. POA must be explicitly positive; unknown POA for
+a fracture code is unknown. Pathological/osteoporotic/stress M-codes and ICD-10
+sequela codes ending S do not qualify. Subsequent healing care is retained, so
+this measures prior **traumatic fracture care**, not first incident fracture.
+External accident-cause codes are not required. Broad accidental injury without
+a traumatic fracture no longer counts.
+
+Diagnosis tables do not provide event timestamps. Fracture evidence is tied to
+a completed historical block and its discharge; retrospective code assignment
+cannot be separately timestamp-verified. Missing diagnosis records or unknown
+code formats make otherwise negative fracture history unknown. Known positives
+remain positive in the presence of other ambiguous records.
+
+## Historical sources and coverage
+
+Defaults in `CLIF_DATA_DIR`:
+
+- All four: `clif_hospitalization.parquet`, with patient/encounter IDs and dates.
+- ED history: additionally `admission_type_category` in that hospitalization table.
+- Fracture only: `clif_hospital_diagnosis.parquet`, with code, code format and POA.
+- Respiratory only: `clif_respiratory_support.parquet`, with encounter ID,
+  `recorded_dttm` and `device_category`.
+
+Historical sources must include prior encounters, not only index encounters.
+Missing endpoint-specific sources are reported unavailable without preventing
+other candidates from running. Hospitalization and ED history require no
+diagnosis or respiratory source.
 
 ```bash
 export NCO_HOSPITALIZATION_PATH=/path/to/historical_hospitalization.parquet
 export NCO_DIAGNOSIS_PATH=/path/to/historical_diagnosis.parquet
-# Only if independently verified for BOTH hospitalization and diagnosis capture:
+export NCO_RESPIRATORY_PATH=/path/to/historical_respiratory_support.parquet
+# Only if independently verified for ALL sources required by each NCO:
 export NCO_COVERAGE_START_DATE=YYYY-MM-DD
 ```
 
-Without a verified date, hospital date bounds define calendar support and are
-explicitly labeled **diagnosis capture completeness unverified**. Neither source
-bounds nor a patient's first observed encounter prove complete history. Missing
-historical diagnosis rows are not converted to negative evidence.
+Without a verified start, hospital date bounds define the supported calendar
+window. For respiratory support, use the intersection of hospital and respiratory
+source date bounds. These bounds are explicitly labeled **capture completeness
+unverified**; they do not establish complete diagnosis/device documentation or
+outside-system utilization. A verified start is an explicit source-capture
+assertion, not something inferred from a patient's first observed encounter.
 
-Vaccine and preventive-service records are not assumed to exist in the CLIF
-hospital tables. Export actual immunization/procedure/outpatient records into the
-normalized schema below. The panel never infers administered vaccines by guessing
-medication text or completed colonoscopy from a screening diagnosis.
+A supported analysis requires calendar coverage from T0−365d through T0−48h and
+known binary history. Source gaps, invalid historical dates and unknown evidence
+are audited. Unsupported histories are excluded from calibration; observed
+positives remain visible in descriptive summaries. The primary and NCO effects
+are compared within the same candidate-specific supported subset.
 
-```bash
-export NCO_EVENTS_PATH=/path/to/nco_history_events.parquet
-export NCO_EVENT_COVERAGE_PATH=/path/to/nco_history_coverage.parquet
-```
-
-CSV is also accepted. Defaults are `nco_history_events.parquet` and
-`nco_history_coverage.parquet` in the CLIF directory. Header-only templates are
-under `NCO/input_templates/`. Patient IDs must use the same identifiers as the
-primary CLIF source. These are interfaces for site-specific exports, not claims
-that such tables are standard CLIF tables.
-
-Event columns:
-
-| Column | Meaning |
-|---|---|
-| `patient_id`, `event_id` | Required identifiers; event IDs stable within patient/domain |
-| `event_type` | Required source domain: `vaccination` (or `non_respiratory_vaccination`), `preventive_visit`, or `screening_colonoscopy` |
-| `event_dttm` | Required column: actual administration/service timestamp, UTC |
-| `status` | Required: actual `given`, `administered`, `completed` or `performed`; orders/refusals/cancellations do not qualify |
-| `screening_intent` | For colonoscopy: explicit TRUE/FALSE; missing intent is unknown unless a screening-specific HCPCS code establishes intent |
-| `code_system`, `code` | Supporting product/procedure codes; recognized CVX codes can establish vaccine identity; HCPCS G0105/G0121 establish screening intent, not completion |
-| `vaccine_group` | Controlled vaccine identity when CVX is unavailable: `hepa`, `hepb`, `hepa_hepb`, `hpv`, `zoster` (documented equivalents listed below) |
-| `recorded_dttm` | Optional documentation timestamp; if present it must precede index admission |
-| `hospitalization_id` | Optional linkage; selected index-encounter IDs are excluded |
-| `source` | Optional provenance for audit |
-
-`event_type` is assigned during a reviewed source export: do not label a diagnostic
-colonoscopy or routine diagnostic office visit as preventive care. Preserve actual
-event dates rather than retrospective documentation dates. Use UTC timestamps.
-A completed colonoscopy needs explicit `screening_intent=TRUE` or HCPCS G0105/G0121;
-a referral, screening diagnosis or scheduled procedure alone never counts.
-
-### Non-pneumonia-related vaccination: operational definition
-
-Use a conservative **allowlist**, not an assumption that every non-pneumococcal
-vaccine is unrelated. Qualifying vaccine families are hepatitis A, hepatitis B,
-combined hepatitis A/B, HPV and zoster/shingles. Their CVX allowlist is:
-`08,31,42,43,44,45,52,62,83,84,85,104,118,121,137,165,169,187,188,189,193,220`.
-Respiratory-antigen combinations such as DTaP-HepB-IPV are not included even though
-they contain HepB. Product/group classifications are audited.
-
-Alternatively use reviewed `vaccine_group` values: `hepa`/`hepatitis_a`,
-`hepb`/`hepatitis_b`, `hepa_hepb`/`hepatitis_a_b`, `hpv`, or
-`zoster`/`shingles`. Pneumococcal, influenza, COVID-19, RSV, Hib, pertussis-containing
-and other respiratory-target vaccine groups do not qualify. The allowlist also
-leaves other unreviewed vaccine products out; unknown identity is **unknown**, not
-a confirmed negative. Conflicting CVX and vaccine-group information is unknown.
-This is a prespecified conservative product selection, not proof that an included
-vaccine has no indirect relationship to pneumonia or care-seeking.
-
-A positive vaccine NCO requires actual given/administered/completed status AND
-in-scope product identity. A vaccine order, refusal, unspecified immunization or
-Z23 encounter code alone is insufficient. Existing vaccination exports lacking
-both a recognized CVX code and reviewed vaccine group need additional identity
-information; they are not silently accepted as non-respiratory vaccines.
-
-Coverage columns: `patient_id`, `event_type`, `coverage_start`, `coverage_end`,
-`complete_capture`. Each row must independently cover the patient's entire
-lookback and end at/after index admission, with `complete_capture=TRUE`.
-`patient_id="*"` explicitly asserts coverage for the whole primary cohort for
-that domain; use it only when justified. Do not create coverage from the first
-observed event. Gaps between coverage intervals are never silently bridged.
-A patient's absence from an outpatient table does not establish non-use.
-For `preventive_care`, a known negative requires coverage for **both**
-`preventive_visit` and `screening_colonoscopy`, or an explicit `preventive_care`
-coverage declaration encompassing both. A known positive in either subdomain
-remains positive, but calibration requires full combined coverage. For restricted
-vaccination, complete `vaccination` coverage covers the restricted endpoint;
-an explicit `non_respiratory_vaccination` coverage declaration is also accepted.
-
-With event records but no supported coverage, known positives are described,
-negatives remain unknown, and no calibration is performed on unsupported history.
-With no event source/domain, that candidate is reported unavailable and the other
-candidates still run. Conflicting duplicate event IDs fail that candidate with an
-explicit log entry; other candidates continue.
-
-## Analysis and organization
+## Output layout
 
 ```text
 aggregate/nco_panel/
   summaries/
-    candidate_summary.csv                 # start here: every candidate and status
-    calibrated_vs_uncalibrated.csv         # all separate sensitivity multipliers
+    candidate_summary.csv                 # four NCOs, counts, coverage and status
+    calibrated_vs_uncalibrated.csv
   diagnostics/
     candidate_definitions.csv
-    candidate_overlap.csv                 # shared positives/correlation on joint subset
-  figures/                                # across-candidate comparison PNG/PDF
+    candidate_overlap.csv
+  figures/                                # comparison PNG/PDF, including 2x2 calibration
   candidates/<endpoint>/
-    summaries/                            # EDA, interval associations, calibration, populations
-    diagnostics/                          # coverage, source mappings, linkage, eligibility
+    summaries/                            # prevalence, recency, interval associations, calibration
+    diagnostics/                          # source spans, linkage, mappings, configuration/cutoff
     figures/                              # candidate-specific PNG/PDF
     METHOD_NOTES.txt
     COMPLETE.txt
   RESULTS_GUIDE.txt
   COMPLETE.txt
-sensitive/nco_panel/<endpoint>/            # patient data and paired contributions
+sensitive/nco_panel/<endpoint>/            # historical blocks, patient indicators and paired IFs
 logs/nco/<endpoint>.log
 aggregate/paper/
-  tables/table3_nco_candidates.csv         # all candidates, including unavailable
-  tables/table3_nco_calibration.csv        # lambda=0/1 plus unavailable statuses
+  tables/table3_nco_candidates.csv
+  tables/table3_nco_calibration.csv
   tables/table3_nco_calibration.tex        # estimable pairs only
   text/nco_results_for_manuscript.txt
 ```
 
-To select a prespecified subset:
+Recency is measured **from T0 to the most recent qualifying evidence**: discharge
+for hospitalization/ED/fracture, actual observation for respiratory support.
+All qualifying recencies are at least two days. Patient-level audit outputs
+include `nco_time_zero`, `window_start`, `window_end`, and `last_nco_evidence`.
+Configuration exports explicitly record a 48-hour minimum gap and the cutoff rule.
 
-```bash
-NCO_CANDIDATES=ed_hospitalization,injury_fracture,preventive_care,non_respiratory_vaccination \
-  Rscript NCO/09_historical_nco_panel.R /path/to/run /path/to/clif
-```
+The default panel has four rows. A prespecified subset can be selected through
+`NCO_CANDIDATES=hospitalization,ed_hospitalization,respiratory_support,traumatic_fracture`.
+A rerun updates selected candidate folders and the current panel/paper summaries;
+unselected older candidate directories may remain. They are not read into the
+current summary. Use a fresh run for a completely clean tree; existing real
+results are not migrated or deleted by installing the updated code.
 
-The default includes all four current NCOs, with no pneumonia-hospitalization row. Every run's
-`candidate_definitions.csv` records its selected candidates. A rerun only updates
-selected candidate folders and current panel comparison outputs; unselected older
-candidate folders may remain, and are not included in the current summary/paper.
+## Statistical interpretation
 
-Each candidate reuses FED-CCW nuisance fits, numerator and clipping thresholds;
-the primary and NCO comparisons use the **same candidate-specific supported
-patients**. Interval raw/clipped associations are exported. Risk-set selection at
-the grace deadline can itself induce associations. Full-cohort primary results
-are reported separately.
+Each NCO separately reuses the fitted FED-CCW nuisance models, common numerator
+and clipping thresholds. The primary and NCO effects use the same supported
+patients. Raw/clipped weighted NCO associations across the grace period are
+exported. Risk-set selection at the grace deadline can induce historical
+associations; timing alone does not validate a negative control.
 
-Calibration is exploratory: `log(RR_cal)=log(RR_primary)-lambda*log(PR_NCO)`,
-with lambda=0, 0.5, 1, 1.5, 2. Paired working intervals retain covariance between
-primary/NCO and clones of the same patient, conditional on fixed nuisance fits,
-clipping and coverage selection. `NCO_MIN_CELL_N` defaults to 10 (minimum 2).
-Sparse/constant/unavailable candidates have an explicit status, no continuity
-correction or silent fallback, and no stale successful calibration figure.
-No calibrated RD/RMST is inferred from a log-RR correction.
+Exploratory sensitivity: `log(RR_cal)=log(RR_primary)-lambda*log(PR_NCO)`, for
+lambda=0, 0.5, 1, 1.5, 2. Paired working intervals retain primary–NCO covariance
+and dependence between clones of one patient, conditional on nuisance fits,
+clipping and coverage selection. No calibrated RD/RMST is inferred from this
+log-RR correction. This is not identified COCA or a multiple-NCO empirical-null
+mixture, and no candidate is selected by its estimate/P value.
 
-These are **potential** controls, not validated interchangeable controls.
-Historical timing prevents current treatment causing the historical event; it
-does not establish equal log-scale confounding bias. Fracture, vaccination and
-preventive care may reflect different health, treatment history and utilization
-mechanisms. Review those mechanisms and capture before interpreting calibration.
-Overlapping controls are not treated as independent. There is no automatic
-best-control selection, combined correction, or fitted multiple-NCO empirical-null
-mixture. Different eligible populations must not be silently compared as if equal.
+`NCO_MIN_CELL_N` defaults to 10 (minimum 2). Sparse, constant, unavailable and
+unsupported candidates retain an explicit status. No continuity correction or
+silent fallback is used. Failed/unavailable reruns remove stale successful
+calibration figures. Hospitalization is a parent of the other histories; their
+shared positives and correlation are reported rather than assumed independent.
 
-## Definition sources
-
-- [CMS/CDC ICD-10-CM guidance](https://www.cms.gov/files/document/fy-2024-icd-10-cm-coding-guidelines-updated-02/01/2024.pdf): traumatic fracture care and encounter extensions.
-- [CMS/CDC external-cause guidance](https://www.cms.gov/files/document/fy-2025-icd-10-cm-coding-guidelines.pdf): intent coding and incomplete external-cause reporting.
-- [CDC CVX-to-vaccine-group mapping](https://www2a.cdc.gov/vaccines/iis/iisstandards/downloads/vax2vg_list.pdf): identity mapping used for the conservative CVX allowlist (reviewed 2026-12-14).
-- [CDC immunization data](https://www.cdc.gov/iis/core-data-elements/immunizations.html): vaccine event/CVX information.
-- [CMS screening colonoscopy codes](https://www.cms.gov/files/document/r13295cp.pdf): G0105/G0121 distinguish screening intent.
-- [CMS preventive visits](https://www.cms.gov/outreach-and-education/outreach/cmsnewmedia/preventive): preventive physical versus annual wellness services.
+Code definitions reuse the reviewed fracture rules in this repository. The
+[CMS/CDC coding guidance](https://www.cms.gov/files/document/fy-2024-icd-10-cm-coding-guidelines-updated-02/01/2024.pdf)
+provides context for traumatic fracture categories and encounter extensions.
