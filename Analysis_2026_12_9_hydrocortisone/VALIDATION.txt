@@ -1,49 +1,68 @@
-Current validation: 2026-12-15 (America/New_York)
+Current validation: 2026-12-17 (America/New_York)
 
 Implemented scope
-- December 9 primary hydrocortisone cohort and 01--07 method code unchanged.
-- Exactly four NCOs: prior hospitalization; ED-origin hospitalization; observed
-  advanced respiratory support (IMV/NIPPV/CPAP/HFNO); traumatic fracture care.
-- Window anchored to respiratory-failure T0: T0-365d through T0-48h, inclusive.
-  Entire prior blocks must complete by cutoff; current/index-connected blocks
-  and transfers are excluded. Admission time is never substituted for T0.
-- Respiratory records must be actual valid in-encounter observations by cutoff;
-  missing respiratory evidence is unknown, not assumed absence of support.
-- Vaccination, preventive care, broad accidental injury and their external-event
-  schema/templates are removed from the current pipeline.
-- Standard historical hospitalization/diagnosis/respiratory tables are used.
-- No local CCW meta-analysis is run; NCOs remain separate exploratory sensitivities.
+- December 9 primary cohort, hydrocortisone >=50mg IV definition, enhanced
+  adjustment and 01--07 clinical method code unchanged. No local CCW meta-analysis.
+- Four historical NCOs retained: hospitalization, ED-origin hospitalization,
+  advanced respiratory support and traumatic fracture care. Entire separate prior
+  blocks must complete within [respiratory-failure T0-365d, T0-48h]; inclusive
+  cutoff, current/index-connected block excluded, unknown evidence not made zero.
+- Replaced final-grace survivor/adherent-clone historical contrasts with a
+  baseline-standardized sequential initiation-model diagnostic. All original
+  history-supported patients remain represented, including early terminal events
+  and discharge; periods without an observed decision contribute equally.
+- beta_nco=log(standardized historical PR). Two-sided zero test and TOST alpha=.05:
+  primary PR [0.90,1.10], sensitivity [0.95,1.05] and [0.80,1.20].
+- Shared site-stratified original-patient bootstrap refits initiation models;
+  default 499 replicates, seed 20261217. Normal Wald/TOST using bootstrap SD.
+  Model refits shared across NCOs; clones/decision rows not independent samples.
+- Raw/Holm zero-test P values, unadjusted TOST P values, 95%/90% CIs, joint
+  bootstrap covariance, overlap/population/weight audits and failure status.
+- Automatic mortality log-RR subtraction and its legacy plots/tables retired.
+  New NCO paper tables/text and three margin-specific PNG/PDF forests.
 
 Passed checks
-- Focused NCO tests: discharge exactly T0-48h qualifies, +1 second excludes,
-  -1 second qualifies; inclusive 365-day boundary; T0 rather than admission anchor.
-- First-component ED origin, later ED-labelled transfers, index-block exclusion
-  even for current-admission support older than 48h, missing origin/dates, no prior
-  episodes, duplicate conflicts, missing T0, incomplete source calendar coverage.
-- IMV/NIPPV/CPAP/HFNO positive; room air/conventional oxygen nonqualifying;
-  absent respiratory rows, invalid/future observation times and out-of-encounter
-  times unknown; known positives take precedence over ambiguous records.
-- Traumatic versus pathological/sequela fracture codes, missing diagnoses/POA.
-- Paired-calibration algebra, shared-patient covariance, empty arms and sparse cells.
-- Full synthetic 01--07 integration: /tmp/clif_dec9_60883. Cohort/outcome checks,
-  24h/96h strategies, enhanced adjustment, all four NCOs estimable, four-row summary,
-  per-patient 48h evidence audit, gap metadata, five-method paper tables and figures.
-- NCO lambda=0 working SE agrees with the supported-subset primary CCW SE.
-- Missing respiratory-source smoke run reports unavailable/unknown history,
-  with the 48-hour rule retained in configuration, without a silent negative.
-- Paper assembly from current completed NCO data includes the historical cutoff.
-- Four-panel comparison PNG visually inspected; matching PDF and clean labels.
-- R parse, pipeline shell syntax and changed-folder whitespace checks.
+- tests/test_nco_diagnostics.R: oracle-hazard null simulation (200,000 patients),
+  survivor-selection counterexample, detectable misspecified initiation model,
+  neutral resolved periods, retention of early events, original-cohort mismatch
+  rejection, TOST/CI equivalence over parameter grid, significant-and-equivalent
+  case, nonestimable SE, actual refitted two-site shared patient bootstrap,
+  candidate-specific missing history and failed-refit inference suppression.
+- tests/test_historical_nco_panel.R: 48h and 365d boundaries, T0 anchor, transfers,
+  index block exclusion, ED origin, respiratory modalities/unknowns/observation
+  times, traumatic fracture coding and sparse/empty weighted histories.
+- tests/test_pipeline.R: full synthetic 01--07 integration, 24h/96h strategies,
+  enhanced covariates, outcome/cohort checks, four-NCO x three-margin tables,
+  historical cutoff metadata, paper outputs and output-folder organization.
+  Fixture/output: /private/tmp/clif_dec9_39328.
+- Separate stable, low-dimensional synthetic initiation-model smoke run:
+  /private/tmp/dec9_nco_stable. All four NCOs obtained 30/30 successful refits;
+  three forest PNG/PDF pairs, covariance/overlap and paper tables generated.
+  Primary 10% forest visually inspected. Simplified nuisance specification is
+  ONLY a disposable validation fixture, never a production configuration change.
+- Full enhanced small synthetic site models can fail to converge under resampling;
+  those runs explicitly suppress inference and record bootstrap failure reasons.
+- Missing respiratory-source rerun: three unavailable rows with no P values,
+  stale candidate success figure removed, other candidates proceed, current paper
+  diagnostic table retains unavailable result. No obsolete calibration table.
+- R syntax, runner bash syntax and changed-folder whitespace checks.
 
 Limitations
-- No clinical server data are mounted locally. All new validation outputs are
-  synthetic and remain under /tmp; no clinical NCO frequencies/effects are claimed.
-- Historical sources must contain prior encounters. Empirical date bounds do
-  not verify complete within-system or outside-system capture.
-- Historical fracture codes may be assigned retrospectively; no diagnosis event
-  timestamp is manufactured. Clinical evidence is tied to the completed block.
-- Hospitalization is a parent of the other histories. Overlap is reported, not
-  treated as independent evidence. Equal log-scale bias transport is not validated.
-- Working intervals hold nuisance models, clipping and coverage selection fixed.
-  No empirical-null mixture, identified COCA, or calibrated RD/RMST is fabricated.
-- Existing real results and older analysis folders were not modified.
+- No clinical server data mounted locally. All validation outputs are synthetic
+  under /private/tmp; clinical NCO tests must be regenerated on the server.
+- This is an initiation-model balance diagnostic among observed decisions. It
+  does not validate the separate natural-censoring model, estimate mortality bias,
+  or establish absence of unmeasured mortality confounding. Neutral periods can
+  dilute historical associations; decision fraction and weight audits matter.
+- The tolerance is relative historical PR, not mortality RD percentage points or
+  a guaranteed bound on mortality bias. TOST failure is inconclusive; a null-test
+  P>0.05 alone does not establish equivalence. No data-selected margin or NCO.
+- Source coverage assertions held fixed in bootstrap. Historical date bounds do
+  not establish complete within-system/outside-system capture. Diagnoses may be
+  assigned retrospectively; no diagnosis event time is manufactured.
+- Sparse or nonconverged models remain nonestimable. Require >=25 and >=80%
+  successful replicates and converged source models. Development 25--30-replicate
+  runs validate plumbing only; production defaults to 499.
+- NCO dependence is retained; individual TOSTs unadjusted. Claiming all four
+  equivalent requires all four primary tests, including availability, to pass.
+- Existing real results and other analysis folders were not modified.

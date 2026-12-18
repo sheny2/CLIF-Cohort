@@ -15,7 +15,7 @@ out <- file.path(run,"aggregate","paper");figures <- file.path(out,"figures")
 tables <- file.path(out,"tables"); text_dir <- file.path(out,"text"); provenance <- file.path(out,"provenance")
 for(d in c(figures,tables,text_dir,provenance)) dir.create(d,recursive=TRUE,showWarnings=FALSE)
 unlink(file.path(out,"COMPLETE.txt"))
-unlink(file.path(tables,c("table3_nco_calibration.csv","table3_nco_calibration.tex","table3_nco_candidates.csv")))
+unlink(file.path(tables,c("table3_nco_calibration.csv","table3_nco_calibration.tex","table3_nco_candidates.csv","table3_nco_diagnostics.csv","table3_nco_diagnostics.tex")))
 unlink(file.path(text_dir,"nco_results_for_manuscript.txt"))
 cohort <- as.data.table(read_parquet(file.path(inp,"pneumonia_ccw_cohort.parquet")))
 design <- readRDS(file.path(inp,"analysis_design.rds"))
@@ -159,7 +159,7 @@ description <- c(sprintf("Analysis: %s; COVID policy: %s.",design$analysis_versi
   "Nuisance models use the full enhanced candidate set after availability checks, with baseline, current and lagged covariates. Six-hour intervals; 28-day horizon; common network initiation numerator; site/strategy 1st/99th-percentile weight clipping. Inspect the exact model specification and future-fill audits.",
   sprintf("FED-CCW estimated risks of %.2f%% under early initiation and %.2f%% under later/no initiation. RD %.2f percentage points (95%% working CI %.2f to %.2f); RR %.3f (%.3f to %.3f); RMST difference %.3f days (%.3f to %.3f).",100*fed$outcome_risk_treatment,100*fed$outcome_risk_no_treatment,100*fed$risk_difference,100*fed$risk_difference_lower,100*fed$risk_difference_upper,fed$risk_ratio,fed$risk_ratio_lower,fed$risk_ratio_upper,fed$rmst_difference_days,fed$rmst_difference_lower_days,fed$rmst_difference_upper_days),
   sprintf("Nuisance fits flagged as nonconverged: %d. Review diagnostics before interpreting these estimates.",nonconverged),
-  "All intervals condition on fitted nuisance models, the common numerator and clipping cutoffs. Landmark compares a different survivor population. No local CCW meta-analysis is performed.",
+  "Clinical-effect intervals condition on fitted nuisance models, the common numerator and clipping cutoffs. Landmark compares a different survivor population. No local CCW meta-analysis is performed.",
   "These lines are a factual drafting aid, not a causal efficacy conclusion. Baseline physiology may include inherited adjacent future fills, documented in the analysis audits.")
 writeLines(description,file.path(text_dir,"cohort_description_and_results.txt"))
 nco_root <- file.path(run,"aggregate","nco_panel")
@@ -170,33 +170,24 @@ if(file.exists(file.path(nco_root,"COMPLETE.txt")) && file.exists(file.path(nco_
    path <- file.path(nco_root,"candidates",candidates$nco[i],"diagnostics","nco_run_configuration.csv")
    if(!file.exists(path))return(FALSE)
    config <- fread(path)
-   identical(config[parameter=="minimum_gap_before_t0_hours",value],"48")
+   identical(config[parameter=="minimum_gap_before_t0_hours",value],"48") &&
+     identical(config[parameter=="diagnostic_version",value],"baseline_standardized_initiation_v1")
  },logical(1)))
  if(!current_nco) {
    writeLines("Existing NCO results use obsolete definitions or a different/missing historical cutoff. Rerun NCO/09_historical_nco_panel.R before including NCO results in the paper.",file.path(text_dir,"nco_results_for_manuscript.txt"))
  } else {
- nco <- fread(file.path(nco_root,"summaries","calibrated_vs_uncalibrated.csv"))
- write(candidates,"table3_nco_candidates.csv")
- rows <- if("lambda" %in% names(nco))nco[is.na(lambda)|lambda %in% c(0,1)] else nco
- write(rows,"table3_nco_calibration.csv")
- estimable <- if("lambda" %in% names(nco))nco[lambda %in% c(0,1)&is.finite(risk_ratio)] else data.table()
- if(nrow(estimable)) {
-   display_nco <- estimable[,.(Candidate=label,Analysis=method,Patients=eligible_patients,
-      `RR (95% working interval)`=paste0(fmt(risk_ratio,3)," (",fmt(lower,3),", ",fmt(upper,3),")"))]
-   write_tex(display_nco,"table3_nco_calibration.tex","Separate historical NCO calibration sensitivities; each uncalibrated/calibrated pair uses the same candidate-specific supported subset.")
- }
- text <- c("Historical negative-control candidates were evaluated separately; none was selected by its P value or resulting treatment estimate. No combined multiple-NCO correction was fitted.",
-   "Historical blocks started within 365 days before respiratory-failure T0 and completed at/before T0 minus 48 hours; index-connected blocks were excluded. Respiratory-support evidence also had to occur at/before that cutoff.",
-   "Candidate-specific coverage can produce different eligible populations. Calibration remains an exploratory bias-transport sensitivity.")
- for(i in seq_len(nrow(candidates))) {
-   id <- candidates$nco[i]
-   z <- if(nrow(estimable))estimable[nco==id & lambda==1] else data.table()
-   u <- if(nrow(estimable))estimable[nco==id & lambda==0] else data.table()
-   line <- if(nrow(z)&&nrow(u))sprintf("%s: %d supported patients; uncalibrated RR %.3f (%.3f to %.3f); exploratory lambda=1 calibrated RR %.3f (%.3f to %.3f). %s.",
-      candidates$label[i],z$eligible_patients,u$risk_ratio,u$lower,u$upper,z$risk_ratio,z$lower,z$upper,z$coverage_basis) else
-     paste0(candidates$label[i],": ",candidates$status[i],".")
-   text <- c(text,line)
- }
+ nco <- fread(file.path(nco_root,"summaries","beta_nco_tests.csv"))
+ write(candidates,"table3_nco_candidates.csv");write(nco,"table3_nco_diagnostics.csv")
+ display <- nco[primary_margin==TRUE,.(Candidate=label,
+   `PR (95% CI)`=paste0(fmt(prevalence_ratio,3)," (",fmt(lower95,3),", ",fmt(upper95,3),")"),
+   `P: beta=0`=fmt(p_zero,4),`P: Holm`=fmt(p_zero_holm,4),`P: TOST 10%`=fmt(p_equivalence,4),Conclusion=interpretation)]
+ write_tex(display,"table3_nco_diagnostics.tex","Historical NCO initiation-model diagnostics: primary 10% equivalence margin, bootstrap SE and normal Wald/TOST inference.")
+ text <- c("Historical negative-control diagnostics used baseline-standardized initiation-action weights over the grace period. Primary-outcome survivor/adherent clone risk sets were not used.",
+   "Each original patient contributes to both standardized populations; outside common observed untreated decisions, contributions are equal. This diagnoses initiation-model associations among observed opportunities, not the separate natural-censoring model or the amount of bias in the mortality effect.",
+   "SEs use a shared stratified original-patient bootstrap with refitted site initiation models. Unstabilized action weights are not clipped. The primary CCW analysis is unchanged.",
+   "Historical blocks completed by T0-48h and began within 365d; current-connected admissions were excluded. Primary TOST margin is PR [0.90,1.10], with 5% and 20% sensitivities. Zero tests also have Holm-adjusted P values.",
+   "Neither nonsignificance nor failed equivalence establishes absence/presence of meaningful mortality bias. Automatic historical-NCO bias subtraction has been retired.")
+ for(i in seq_len(nrow(display)))text <- c(text,paste(display$Candidate[i],display$Conclusion[i],sep=": "))
  writeLines(text,file.path(text_dir,"nco_results_for_manuscript.txt"))
  }
 }

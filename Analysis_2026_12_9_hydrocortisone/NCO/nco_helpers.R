@@ -176,30 +176,3 @@ nco_contrast <- function(y,w1,w0,minimum=10L) {
       pr_lower=exp(log_pr-qnorm(.975)*se),pr_upper=exp(log_pr+qnorm(.975)*se),
       ess_early=sum(w1)^2/sum(w1^2),ess_control=sum(w0)^2/sum(w0^2)))
 }
-
-# Same original-patient contributions as 06, retained for paired covariance.
-primary_log_rr_influence <- function(component,fit,RW1,RW0) {
-  u1 <- u0 <- numeric(component$n)
-  for(m in seq_len(component$M)) {
-    if(RW1[m]>0 && fit$lambda1[m]<1) u1 <- u1 + component$W1[,m]/RW1[m] *
-      (component$D1[,m]-fit$lambda1[m]*component$R1[,m])/(1-fit$lambda1[m])
-    if(RW0[m]>0 && fit$lambda0[m]<1) u0 <- u0 + component$W0[,m]/RW0[m] *
-      (component$D0[,m]-fit$lambda0[m]*component$R0[,m])/(1-fit$lambda0[m])
-  }
-  if(fit$psi1<=0 || fit$psi0<=0) return(rep(NA_real_,component$n))
-  tail(fit$S1,1)*u1/fit$psi1-tail(fit$S0,1)*u0/fit$psi0
-}
-
-paired_calibration <- function(primary,primary_if,nco,lambdas=c(0,.5,1,1.5,2)) {
-  if(nco$status!="ok" || !is.finite(primary) || any(!is.finite(primary_if)))
-    return(data.table::data.table(status=paste("Calibration unavailable:",nco$status)))
-  data.table::rbindlist(lapply(lambdas,function(k) {
-    estimate <- primary-k*nco$summary$log_pr
-    se <- sqrt(sum((primary_if-k*nco$influence)^2))
-    data.table::data.table(lambda=k,method=if(k==0)"Uncalibrated" else if(k==1)"NCO calibrated" else "Bias-transport sensitivity",
-      log_rr=estimate,se_log_rr=se,risk_ratio=exp(estimate),
-      lower=exp(estimate-qnorm(.975)*se),upper=exp(estimate+qnorm(.975)*se),
-      primary_nco_covariance=sum(primary_if*nco$influence),
-      status="Exploratory; assumes specified log-scale bias transport")
-  }))
-}

@@ -79,16 +79,12 @@ code_fixture <- data.table(hospitalization_id=as.character(1:5),diagnosis_code=c
 stopifnot(identical(classify_traumatic_fracture(code_fixture)$nco_flag,c(TRUE,FALSE,FALSE,TRUE,FALSE)))
 y <- rep(c(0,1),20);w1 <- rep(c(1,2,3,1),10);w0 <- rep(c(2,1,1,3),10)
 nco <- nco_contrast(y,w1,w0,minimum=2)
-primary_if <- .7*nco$influence
-cal <- paired_calibration(log(.8),primary_if,nco)
-stopifnot(abs(cal[lambda==1,log_rr]-(log(.8)-nco$summary$log_pr))<1e-12,
- abs(cal[lambda==1,se_log_rr]-.3*nco$summary$se_log_pr)<1e-12,
- abs(cal[lambda==0,risk_ratio]-.8)<1e-12)
+stopifnot(nco$status=="ok",is.finite(nco$summary$log_pr))
 no_events <- nco_contrast(rep(0,40),w1,w0,minimum=2)
-stopifnot(no_events$status!="ok",!"lambda" %in% names(paired_calibration(log(.8),primary_if,no_events)))
+stopifnot(no_events$status!="ok")
 empty <- nco_contrast(y,rep(0,40),rep(0,40),minimum=2)
 stopifnot(empty$status=="Empty NCO arm",all(c("prevalence_ratio","pr_lower","pr_upper") %in% names(empty$summary)))
-cat("PASS: four hospital-history NCOs, inclusive T0-48h cutoff, transfers, observed respiratory modes, unknowns and paired calibration.\n")
+cat("PASS: four hospital-history NCOs, inclusive T0-48h cutoff, transfers, observed respiratory modes, unknowns and weighted historical prevalence.\n")
 # A source with only the current encounters has no qualifying prior block.
 for(id in nco_registry()$endpoint) {
  empty_history <- build(id,hh=index,dd=d[0],rr=r[0])$cohort

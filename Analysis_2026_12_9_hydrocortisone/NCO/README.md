@@ -121,72 +121,141 @@ assertion, not something inferred from a patient's first observed encounter.
 
 A supported analysis requires calendar coverage from T0−365d through T0−48h and
 known binary history. Source gaps, invalid historical dates and unknown evidence
-are audited. Unsupported histories are excluded from calibration; observed
-positives remain visible in descriptive summaries. The primary and NCO effects
-are compared within the same candidate-specific supported subset.
+are audited. Unsupported or unknown histories are excluded identically from both sides of the
+diagnostic; observed positives remain visible in descriptive summaries. Each NCO
+uses its own history-supported subset of the full baseline cohort.
+
+## Diagnostic population and weights
+
+The previous final-grace-period survival risk set was inappropriate for testing
+historical outcomes against a null of no association. Conditioning on survival,
+discharge or strategy adherence can itself induce a historical association.
+The corrected diagnostic retains **all history-supported baseline patients**,
+including early death/hospice and discharge. It never uses final-grace `R1`/`R0`
+or cumulative strategy-path weights to select the NCO population.
+
+This is a **baseline-standardized diagnostic of the fitted initiation model**.
+At each observed untreated decision during the grace period, with fitted
+initiation probability `h`, the initiating contribution is `I(initiation)/h`
+and the noninitiating contribution is `I(no initiation)/(1-h)`. Outside that
+common observed decision set, the original patient contributes 1 to both sides.
+These neutral periods include times following initiation, early terminal events,
+discharge, and natural loss of observation. Contributions are averaged over the
+grace intervals per original patient before comparing weighted historical
+prevalences. Thus resolved patients remain represented, without inventing later
+unobserved treatment opportunities. The patient is the unit, not a clone or a
+person-period row. Check the population audit for how many observed decisions
+inform each diagnostic; neutral periods dilute the association toward one.
+
+These **unstabilized action weights are not clipped**. Saved CCW numerator/path
+weights and the clinical natural-censoring model are unused. Site initiation
+models retain the existing enhanced covariate specification. The primary
+clinical CCW estimand, cohort, confounders, and 01–07 estimates are unchanged.
+This diagnostic does not validate the natural-censoring model or identify bias
+in the mortality effect. Historical timing alone does not establish that an NCO
+shares the unmeasured confounders of mortality.
+
+## Zero and equivalence tests
+
+Define `beta_nco = log(standardized historical prevalence ratio)`.
+
+- Zero test: two-sided `H0: beta_nco = 0`, using a normal Wald statistic and a
+  bootstrap standard error. Both raw and Holm-adjusted P values across the four
+  prespecified controls are exported. A 95% CI accompanies this test.
+- Primary equivalence test: TOST at alpha=0.05, with PR bounds **[0.90, 1.10]**.
+  On the beta scale, these are `[log(0.90), log(1.10)]`. Equivalence requires the
+  entire 90% CI strictly within the bounds, or equivalently both one-sided tests
+  significant. This is a relative 10% tolerance, not 10 percentage points.
+- Prespecified sensitivity bounds: **[0.95, 1.05]** and **[0.80, 1.20]**.
+  All three margins are reported; the primary margin is never chosen by results.
+  Individual TOST P values are unadjusted. Claiming all four controls equivalent
+  requires all four primary TOSTs to pass; unavailable controls prevent that claim.
+
+SEs come from a shared, site-stratified original-patient bootstrap, refitting the
+initiation denominator within each site. Whole trajectories are resampled;
+clones/rows are not independent resampling units. Replicate draws and model fits
+are shared by all four controls, preserving their dependence. The normal Wald
+and TOST intervals use the bootstrap SD, rather than percentile intervals.
+Source coverage assertions are held fixed. Neither the mortality model nor the
+natural-censoring model is refitted because neither enters this diagnostic.
+
+```bash
+export NCO_BOOTSTRAP_REPS=499     # default; >=25 allowed for development
+export NCO_BOOTSTRAP_SEED=20261217
+Rscript NCO/09_historical_nco_panel.R "$RUN_ROOT" "$CLIF_DATA_DIR"
+Rscript 09_prepare_paper_outputs.R "$RUN_ROOT"
+```
+
+Inference requires at least 25 successful replicates and at least 80% of the
+requested replicates, plus converged source initiation fits. Nonconverged refits
+are recorded; no fallback learner is silently substituted. `NCO_MIN_CELL_N`
+defaults to 10 (minimum 2). Sparse, constant, unsupported, degenerate and failed
+results carry an explicit status and no inferential decision. For production,
+499 or more replicates are appropriate; 25–30 are only smoke-test settings.
+
+A nonsignificant zero test does not establish equivalence. Failure of TOST is
+inconclusive, not evidence that bias exceeds the tolerance. Small precise
+associations can be both statistically nonzero and within tolerance. Even
+passing every historical control does not prove absence of mortality confounding.
+Automatic subtraction of `beta_nco` from the primary log-RR has been retired:
+this model diagnostic is not an identified mortality-bias correction.
 
 ## Output layout
 
 ```text
 aggregate/nco_panel/
   summaries/
-    candidate_summary.csv                 # four NCOs, counts, coverage and status
-    calibrated_vs_uncalibrated.csv
+    candidate_summary.csv                 # one row per NCO; primary 10% results
+    beta_nco_tests.csv                    # four NCOs x three margins
   diagnostics/
     candidate_definitions.csv
     candidate_overlap.csv
-  figures/                                # comparison PNG/PDF, including 2x2 calibration
+    bootstrap_run.csv
+    bootstrap_fit_failures.csv            # only if failures occur
+    bootstrap_beta_covariance.csv
+  figures/
+    beta_nco_equivalence_10pct.png / .pdf  # primary; 90% and 95% intervals
+    beta_nco_equivalence_5pct.png / .pdf
+    beta_nco_equivalence_20pct.png / .pdf
   candidates/<endpoint>/
-    summaries/                            # prevalence, recency, interval associations, calibration
-    diagnostics/                          # source spans, linkage, mappings, configuration/cutoff
-    figures/                              # candidate-specific PNG/PDF
+    summaries/                            # prevalence, recency, association, tests
+    diagnostics/                          # coverage, mapping, population audit
+    figures/                              # EDA and diagnostic PNG/PDF
     METHOD_NOTES.txt
     COMPLETE.txt
   RESULTS_GUIDE.txt
   COMPLETE.txt
-sensitive/nco_panel/<endpoint>/            # historical blocks, patient indicators and paired IFs
+sensitive/nco_panel/
+  diagnostic_cache.rds                     # shared patient draws/refitted weights
+  <endpoint>/                             # historical indicators, bootstrap beta
 logs/nco/<endpoint>.log
 aggregate/paper/
   tables/table3_nco_candidates.csv
-  tables/table3_nco_calibration.csv
-  tables/table3_nco_calibration.tex        # estimable pairs only
+  tables/table3_nco_diagnostics.csv         # all margins, numerical precision
+  tables/table3_nco_diagnostics.tex         # primary 10% manuscript table
   text/nco_results_for_manuscript.txt
 ```
 
-Recency is measured **from T0 to the most recent qualifying evidence**: discharge
-for hospitalization/ED/fracture, actual observation for respiratory support.
-All qualifying recencies are at least two days. Patient-level audit outputs
-include `nco_time_zero`, `window_start`, `window_end`, and `last_nco_evidence`.
-Configuration exports explicitly record a 48-hour minimum gap and the cutoff rule.
+No forest is drawn when no candidate has valid intervals. Failed/unavailable
+reruns remove stale successful figures. Obsolete automatic-calibration tables
+are removed from panel/paper summaries; per-candidate calibration summaries are removed as well. Plots are generated once in the NCO figure
+folders, rather than copied into paper outputs.
+
+Recency is from T0 to the most recent qualifying evidence: discharge for
+hospitalization/ED/fracture, actual observation for respiratory support. Every
+qualifying recency is at least two days. Patient audits retain `nco_time_zero`,
+`window_start`, `window_end`, and `last_nco_evidence`; configuration exports record
+the 48-hour minimum gap and corrected diagnostic version.
 
 The default panel has four rows. A prespecified subset can be selected through
 `NCO_CANDIDATES=hospitalization,ed_hospitalization,respiratory_support,traumatic_fracture`.
-A rerun updates selected candidate folders and the current panel/paper summaries;
-unselected older candidate directories may remain. They are not read into the
-current summary. Use a fresh run for a completely clean tree; existing real
-results are not migrated or deleted by installing the updated code.
+A rerun updates selected candidate folders and current panel/paper summaries;
+unselected older candidate directories may remain but are not read into current
+summaries. Existing real results are not migrated by installing this code.
 
-## Statistical interpretation
-
-Each NCO separately reuses the fitted FED-CCW nuisance models, common numerator
-and clipping thresholds. The primary and NCO effects use the same supported
-patients. Raw/clipped weighted NCO associations across the grace period are
-exported. Risk-set selection at the grace deadline can induce historical
-associations; timing alone does not validate a negative control.
-
-Exploratory sensitivity: `log(RR_cal)=log(RR_primary)-lambda*log(PR_NCO)`, for
-lambda=0, 0.5, 1, 1.5, 2. Paired working intervals retain primary–NCO covariance
-and dependence between clones of one patient, conditional on nuisance fits,
-clipping and coverage selection. No calibrated RD/RMST is inferred from this
-log-RR correction. This is not identified COCA or a multiple-NCO empirical-null
-mixture, and no candidate is selected by its estimate/P value.
-
-`NCO_MIN_CELL_N` defaults to 10 (minimum 2). Sparse, constant, unavailable and
-unsupported candidates retain an explicit status. No continuity correction or
-silent fallback is used. Failed/unavailable reruns remove stale successful
-calibration figures. Hospitalization is a parent of the other histories; their
-shared positives and correlation are reported rather than assumed independent.
-
-Code definitions reuse the reviewed fracture rules in this repository. The
-[CMS/CDC coding guidance](https://www.cms.gov/files/document/fy-2024-icd-10-cm-coding-guidelines-updated-02/01/2024.pdf)
+Hospitalization is a parent of the other histories; overlap and shared-bootstrap
+covariance are reported. Code definitions reuse the reviewed fracture rules in
+this repository. The [CMS/CDC coding guidance](https://www.cms.gov/files/document/fy-2024-icd-10-cm-coding-guidelines-updated-02/01/2024.pdf)
 provides context for traumatic fracture categories and encounter extensions.
+
+TOST reference: [Understanding Equivalence and Noninferiority Testing](https://pmc.ncbi.nlm.nih.gov/articles/PMC3019319/).

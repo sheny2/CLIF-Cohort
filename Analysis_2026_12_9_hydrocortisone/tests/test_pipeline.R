@@ -211,14 +211,14 @@ stopifnot(length(figures)>0,all(grepl("/figures/",figures)),
  !dir.exists(file.path(result,"aggregate","analysis","figures","plots")))
 method_figures <- list.files(file.path(result,"aggregate","analysis","figures"),recursive=TRUE)
 stopifnot(!any(grepl("screened_time_ranges|respiratory_support_",method_figures)))
-Sys.setenv(NCO_MIN_CELL_N=2,NCO_COVERAGE_START_DATE="2022-01-01")
+Sys.setenv(NCO_BOOTSTRAP_REPS=30,NCO_MIN_CELL_N=2,NCO_COVERAGE_START_DATE="2022-01-01")
 run("NCO/09_historical_nco_panel.R",c(result,data))
 run("09_prepare_paper_outputs.R",c(result,cohort))
-nco <- fread(file.path(result,"aggregate","nco_panel","summaries","calibrated_vs_uncalibrated.csv"))
+nco <- fread(file.path(result,"aggregate","nco_panel","summaries","beta_nco_tests.csv"))
 summary <- fread(file.path(result,"aggregate","nco_panel","summaries","candidate_summary.csv"))
 stopifnot(nrow(summary)==4L,all(summary$eligible_patients>0L),all(c("hospitalization","ed_hospitalization","respiratory_support","traumatic_fracture") %in% summary$nco))
-stopifnot("lambda" %in% names(nco),all(c(0,1) %in% nco$lambda),all(is.finite(nco[!is.na(lambda),risk_ratio])),
- abs(nco[nco=="traumatic_fracture" & lambda==0,se_log_rr]-readRDS(file.path(result,"sensitive","nco_panel","traumatic_fracture","paired_calibration.rds"))$primary_fit$SE_logRR)<1e-10)
+stopifnot(nrow(nco)==12L,setequal(nco$tolerance,c(.05,.10,.20)),sum(nco$primary_margin)==4L,
+ all(nco$diagnostic_version=="baseline_standardized_initiation_v1"))
 for(id in summary$nco) {
  hist <- as.data.table(read_parquet(file.path(result,"sensitive","nco_panel",id,"prior_nco_cohort.parquet")))
  stopifnot(all(hist$window_end==hist$index_dttm-48*3600),
@@ -229,7 +229,7 @@ for(id in summary$nco) {
 paper <- file.path(result,"aggregate","paper")
 stopifnot(file.exists(file.path(paper,"text","cohort_description_and_results.txt")),
  nrow(fread(file.path(paper,"tables","table2_effect_estimates.csv")))==5L,
- file.exists(file.path(paper,"tables","table3_nco_calibration.csv")),
+ file.exists(file.path(paper,"tables","table3_nco_diagnostics.csv")),
  file.exists(file.path(paper,"figures","method_rd_main.pdf")))
 # Structural and rendered plot verification is separate from numerical checks.
 source(file.path(root,"paper_plot_helpers.R"))

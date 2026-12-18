@@ -60,12 +60,11 @@ date. `bash RUN_SENSITIVITIES.sh` runs both COVID policies. A user-specified
 | 07 | FED-CCW, aligned pooled CCW, landmark IPW, IPCW without cloning, unweighted observed groups; diagnostics and working intervals |
 | 08 | Retained legacy script; not invoked by this pipeline |
 | 09 paper | Publication tables, factual cohort/results text and plots |
-| NCO/09 | Historical NCO candidate-panel EDA, weighted association, paired bias calibration and sensitivity |
+| NCO/09 | Historical NCO EDA, baseline-standardized initiation-model diagnostics, zero tests and equivalence tests |
 
 The runner completes 07, runs the historical NCO panel, then assembles paper outputs
 once. If the NCO fails, paper outputs for the primary analysis are still assembled,
-and the runner exits with the NCO error. `RUN_NCO=0` skips NCO. No failed
-calibration is presented as successful correction. The retained 08 script and
+and the runner exits with the NCO error. `RUN_NCO=0` skips NCO. Failed diagnostic fits retain explicit unavailable/inconclusive status. The retained 08 script and
 its helpers are legacy code only; the current run has no local meta-analysis.
 
 ## Paper outputs
@@ -83,7 +82,7 @@ Main files in `aggregate/paper`:
 
 - `tables/table1_baseline.csv` and `.tex`; long version includes missingness counts.
 - `tables/table2_effect_estimates.csv` and `.tex`: five methods, no local meta-analysis.
-- `tables/table3_nco_calibration.csv` and `.tex`: lambda=0/1 manuscript comparison when available.
+- `tables/table3_nco_diagnostics.csv` and `.tex`: beta=0 and primary 10% TOST, plus 5%/20% sensitivity results in CSV.
 - `tables/cohort_by_site.csv`, `tables/cohort_attrition.csv`.
 - `text/cohort_description_and_results.txt`, `text/nco_results_for_manuscript.txt`.
 - `provenance/output_manifest.csv`, `code_fingerprints.csv`, `sessionInfo.txt`.
@@ -132,9 +131,13 @@ qualifying observation at/before cutoff in such a historical block. Missing
 historical respiratory records are unknown, not confirmed absence of support.
 
 Read `aggregate/nco_panel/summaries/candidate_summary.csv` first. Separate effects,
-coverage/status and overlap are reported. NCO calibration is an exploratory
-candidate-specific RR sensitivity; no combined correction or calibrated RD/RMST
-is manufactured. Details are in [NCO/README.md](NCO/README.md).
+coverage/status and overlap are reported. The NCO diagnostic retains all history-supported baseline patients, including early
+deaths/discharges, and uses observed initiation decisions with neutral resolved-period
+contributions. It tests beta_nco=log(PR)=0 and TOST equivalence with primary PR
+bounds [0.90,1.10] and sensitivities [0.95,1.05]/[0.80,1.20]. Shared patient
+bootstrap refits site initiation models (499 replicates by default). It diagnoses
+initiation-model associations, not the natural-censoring model or mortality bias.
+Automatic primary-effect calibration has been retired. Details are in [NCO/README.md](NCO/README.md).
 
 ```bash
 # Optional full historical sources, defaulting to the CLIF source directory:
@@ -143,6 +146,8 @@ export NCO_DIAGNOSIS_PATH=/path/to/clif_hospital_diagnosis.parquet
 export NCO_RESPIRATORY_PATH=/path/to/clif_respiratory_support.parquet
 # Only set a start independently verified for all sources required by the NCOs:
 export NCO_COVERAGE_START_DATE=YYYY-MM-DD
+export NCO_BOOTSTRAP_REPS=499
+export NCO_BOOTSTRAP_SEED=20261217
 # To rerun only NCO and paper from a completed 07 run:
 Rscript NCO/09_historical_nco_panel.R "$RUN_ROOT" "$CLIF_DATA_DIR"
 Rscript 09_prepare_paper_outputs.R "$RUN_ROOT"
@@ -162,5 +167,9 @@ Rscript tests/test_pipeline.R
 ```
 
 Tests generate synthetic CLIF data in `/tmp`; these are not clinical results.
+`Rscript tests/test_nco_diagnostics.R` checks baseline retention, an oracle-null
+simulation, survivor-selection artifacts, deliberate model misspecification, TOST
+formulas and a shared refitted patient bootstrap.
+
 Integration covers 01–07, 24/96-hour strategies, NCO and paper exports. Actual
 validation outcomes and limitations are recorded in `VALIDATION.txt`.

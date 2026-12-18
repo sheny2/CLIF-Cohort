@@ -7,6 +7,9 @@ export CLIF_DATA_DIR="${CLIF_DATA_DIR:-/projects/emulate_icu/rclif_2_1}"
 export COVID_POLICY="${COVID_POLICY:-include}"
 case "$COVID_POLICY" in include|exclude) ;; *) echo "COVID_POLICY must be include or exclude" >&2; exit 1;; esac
 export R_DATATABLE_NUM_THREADS=1
+# Shared NCO original-patient bootstrap refits initiation models.
+export NCO_BOOTSTRAP_REPS="${NCO_BOOTSTRAP_REPS:-499}"
+export NCO_BOOTSTRAP_SEED="${NCO_BOOTSTRAP_SEED:-20261217}"
 export TREATMENT_GRACE_HOURS="${TREATMENT_GRACE_HOURS:-24}"
 export CLIF_DATA_CUTOFF_DATE="${CLIF_DATA_CUTOFF_DATE:-2026-10-31}"
 export HOSPITAL_BLOCK_GAP_HOURS=6 COHORT_SELECTION_SEED=2026 PNEUMONIA_CASE_DEFINITION=poa_any
