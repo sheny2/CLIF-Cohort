@@ -1,0 +1,14 @@
+December 18 hydrocortisone fork validation
+- Clinical inputs unavailable locally. Clinical runner preflight correctly exits
+  with a missing-data message; no clinical results claimed.
+- Full synthetic 01--07 pipeline, main estimates, 24h/96h strategies, four NCOs,
+  three equivalence margins and paper assembly passed: /private/tmp/clif_dec9_50658.
+- Exact retained initiation terms match the December 2 reference construction,
+  evaluated on the same prepared measurements and availability checks.
+- NCO exported initiation terms match the main saved model exactly.
+- Historical NCO boundary/source tests and diagnostic simulation/bootstrap tests passed.
+- R parse and bash syntax checks passed.
+- Only initiation/derived landmark propensity terms are reduced. Enhanced EDA
+  measurements and other existing model components remain available.
+- New clinical runs must inspect convergence, bootstrap success, positivity and ESS;
+  simplification does not guarantee stable clinical estimates or passing NCO tests.
